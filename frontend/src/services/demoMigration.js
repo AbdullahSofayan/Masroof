@@ -11,8 +11,35 @@ const statuses = {
   pending_finance: STATUS.APPROVED,
 };
 
+// Older demo storage kept {anomaly_score, risk_level: "High", warnings: [string]}.
+// Convert it to the API shape {risk_level, reasons: [{code, text_en, text_ar}]} without the score.
+export function migrateAiAnalysis(expense) {
+  const analysis = expense.ai_analysis;
+  if (
+    !analysis ||
+    (Array.isArray(analysis.reasons) &&
+      !("warnings" in analysis) &&
+      !("anomaly_score" in analysis))
+  )
+    return expense;
+  const reasons = Array.isArray(analysis.reasons)
+    ? analysis.reasons
+    : (analysis.warnings || []).map((text) => ({
+        code: "legacy_warning",
+        text_en: text,
+        text_ar: text,
+      }));
+  return {
+    ...expense,
+    ai_analysis: {
+      risk_level: String(analysis.risk_level || "").toLowerCase(),
+      reasons,
+    },
+  };
+}
+
 export function migrateDemoData(expenses) {
-  return expenses.map((expense) => {
+  return expenses.map(migrateAiAnalysis).map((expense) => {
     const status = statuses[expense.status] || expense.status;
     const approvals = (expense.approvals || []).map((entry) => ({
       ...entry,

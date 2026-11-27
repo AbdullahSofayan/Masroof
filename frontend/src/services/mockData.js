@@ -74,6 +74,13 @@ const history = (id, decision, note, day = 16) => ({
   note,
   created_at: `2026-11-${day}T10:30:00Z`,
 });
+// Same reason shape the anomaly service stores: {code, text_en, text_ar}.
+const reason = (code, text_en, text_ar) => ({ code, text_en, text_ar });
+const SPLIT_REASON = reason(
+  "possible_split_request",
+  "Several requests in the same category for the same day (possible split to stay under a limit)",
+  "عدة طلبات في نفس الفئة لنفس اليوم (احتمال تجزئة الطلب للبقاء تحت الحد المسموح)",
+);
 const seeds = [
   [
     101,
@@ -84,11 +91,14 @@ const seeds = [
     "2026-11-15",
     STATUS.PENDING,
     {
-      anomaly_score: 0.74,
-      risk_level: "High",
-      warnings: [
-        "المبلغ أعلى من متوسط فئة السفر لهذا القسم",
-        "Confirm that the fare includes only business travel.",
+      risk_level: "high",
+      reasons: [
+        reason(
+          "amount_high_for_department",
+          "Amount is much higher than usual for this department in this category",
+          "المبلغ أعلى بكثير من المعتاد في هذا القسم لهذه الفئة",
+        ),
+        SPLIT_REASON,
       ],
     },
     [],
@@ -113,9 +123,14 @@ const seeds = [
     "2026-11-16",
     STATUS.PENDING,
     {
-      anomaly_score: 0.32,
-      risk_level: "Medium",
-      warnings: ["Please confirm the number of attendees in the receipt."],
+      risk_level: "medium",
+      reasons: [
+        reason(
+          "unusual_category_for_employee",
+          "This employee rarely submits requests in this category",
+          "نادراً ما يقدّم هذا الموظف طلبات في هذه الفئة",
+        ),
+      ],
     },
     [],
   ],
@@ -190,11 +205,8 @@ const seeds = [
     "2026-11-14",
     STATUS.PENDING,
     {
-      anomaly_score: 0.81,
-      risk_level: "High",
-      warnings: [
-        "Accommodation charge is above the typical nightly rate. Verify the stay dates.",
-      ],
+      risk_level: "high",
+      reasons: [reason("large_amount", "Very large amount", "مبلغ كبير جداً")],
     },
     [],
   ],
@@ -252,6 +264,17 @@ const seeds = [
     STATUS.APPROVED,
     null,
     [history(15, STATUS.APPROVED, "تمت مراجعة الإيصال.", 2)],
+  ],
+  [
+    115,
+    5,
+    2,
+    "980.00",
+    "حجز فندق لاجتماع العميل في جدة",
+    "2026-11-15",
+    STATUS.PENDING,
+    { risk_level: "medium", reasons: [SPLIT_REASON] },
+    [],
   ],
 ];
 export function createDemoData() {
