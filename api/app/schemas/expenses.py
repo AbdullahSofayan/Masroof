@@ -6,6 +6,8 @@ from datetime import date, datetime
 from typing import Annotated
 
 
+MerchantName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+
 
 # fields the employee sends when creating an expense
 class ExpenseCreate(BaseModel):
@@ -18,6 +20,7 @@ class ExpenseCreate(BaseModel):
     )
     category_id: int = Field(gt=0, description="ID of the expense category.")
     description: str = Field(max_length=1000, description="Description of the expense")
+    merchant_name: MerchantName | None = None
     expense_date: date = Field(description="Date when the expense occurred")
 
 
@@ -29,9 +32,10 @@ class ExpenseUpdate(BaseModel):
     amount: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
     category_id: int | None = Field(default=None, gt=0)
     description: str | None = Field(default=None, max_length=1000)
+    merchant_name: MerchantName | None = None
     expense_date: date | None = None
 
-    # omitted fields stay unchanged and explicit null values are rejected
+    # omitted fields stay unchanged and required expense values cannot be cleared
     @field_validator("amount", "category_id", "description", "expense_date")
     @classmethod
     def reject_null_fields(cls, value):
@@ -59,6 +63,23 @@ class ExpenseApprove(BaseModel):
 
 
 # ---------- Expense response ----------
+class ReceiptScanConfidence(BaseModel):
+    merchant: str
+    date: str
+    total: str
+
+
+class ReceiptScanResponse(BaseModel):
+    merchant_name: str | None
+    invoice_date: date | None
+    total_amount: float | None
+    suggested_category: str | None
+    category_id: int | None
+    category_confidence: str
+    confidence: ReceiptScanConfidence
+    processing_seconds: float
+
+
 class ExpenseReference(BaseModel):
     id: int
     name: str
@@ -87,6 +108,7 @@ class ExpenseResponse(BaseModel):
     amount: Decimal = Field(description="Expense amount in SAR.")
     category_id: int = Field(gt=0, description="ID of the expense category.")
     description: str = Field(description="Description of the expense")
+    merchant_name: str | None = None
     expense_date: date = Field(description="Date when the expense occurred")
     status: str = Field(description="Current expense status: pending, approved, or rejected")
     manager_note: str | None = None

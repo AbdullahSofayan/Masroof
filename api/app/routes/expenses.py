@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from logging import getLogger
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -10,9 +10,9 @@ from app.db.session import get_db
 from app.models import Budget, Category, Expense, ExpenseLimit, ExpenseStatus, RiskLevel, User, UserRole
 from app.routes.finance import approved_spent
 from app.schemas.expenses import (ExpenseAnomalyAnalysis, ExpenseApprove, ExpenseCreate, ExpenseListResponse,
-ExpenseReference, ExpenseReject, ExpenseResponse, ExpenseUpdate)
+ExpenseReference, ExpenseReject, ExpenseResponse, ExpenseUpdate, ReceiptScanResponse)
 from app.services.decision_engine import evaluate_expense
-from app.services.receipt_service import read_receipt_upload, receipt_file, receipt_types, save_receipt
+from app.services.receipt_service import read_receipt_upload, receipt_file, receipt_types, save_receipt, scan_receipt
 from app.services.anomaly_service import score_saved_expense
 
 router = APIRouter(tags=["Expenses"])
@@ -40,6 +40,7 @@ def expense_response(expense: Expense, current_user: User) -> ExpenseResponse:
         amount=expense.amount,
         category_id=expense.category_id,
         description=expense.description,
+        merchant_name=expense.merchant_name,
         expense_date=expense.expense_date,
         status=expense.status.value.lower(),
         manager_note=expense.manager_note,
@@ -393,6 +394,28 @@ def reject_expense(
 
 
 ##=-=-=-=-=-=- Expense receipts =-=-=-=-=-=-
+
+
+##suggest receipt fields before the employee submits the expense
+@router.post("/receipts/scan", response_model=ReceiptScanResponse)
+def scan_expense_receipt(
+    file: UploadFile = File(...),
+    enhanced: bool = Form(False),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.role != UserRole.EMPLOYEE:
+        raise HTTPException(status_code=403, detail="Only employees can scan receipts.")
+
+    content, _ = read_receipt_upload(file, images_only=True)
+    result = scan_receipt(content, max_passes=2 if enhanced else 1)
+    category_name = result["suggested_category"]
+    category_id = None
+    if category_name:
+        category_id = db.scalar(select(Category.id).where(Category.name == category_name))
+
+    return ReceiptScanResponse(**result, category_id=category_id)
+
 
 
 ##validate the receipt and save its file reference on the pending expense
