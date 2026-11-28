@@ -1,0 +1,7 @@
+
+# Invoice OCR dependencies
+easyocr
+opencv-python-headless
+numpy
+torch
+torchvision
