@@ -28,6 +28,7 @@ class Expense(Base):
     )
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     description: Mapped[str] = mapped_column(String(1000), nullable=False)
+    merchant_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     expense_date: Mapped[date] = mapped_column(Date, nullable=False)
     status: Mapped[ExpenseStatus] = mapped_column(
         Enum(
