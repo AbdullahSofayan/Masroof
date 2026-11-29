@@ -23,8 +23,19 @@ export default function RiskAlertBox({ analysis }) {
         )}
       </div>
       <ul className="space-y-2 text-sm leading-6 text-slate-700">
+        {/* main returns reasons [{code, text_en, text_ar}]; older demo data uses warnings [string] */}
+        {(analysis.reasons || []).map((reason, index) => (
+          <li key={reason.code || index}>
+            <span dir="auto">{reason.text_en}</span>
+            {reason.text_ar && (
+              <span dir="rtl" lang="ar" className="block text-slate-500">
+                {reason.text_ar}
+              </span>
+            )}
+          </li>
+        ))}
         {(analysis.warnings || []).map((warning, index) => (
-          <li key={index} dir="auto">
+          <li key={`warning-${index}`} dir="auto">
             {warning}
           </li>
         ))}

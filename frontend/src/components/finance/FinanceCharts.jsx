@@ -20,7 +20,6 @@ export const CHART = {
   current: "#1F5C3B",
   grid: "#F0F0ED",
   axis: "#A1A1AA",
-  baseline: "#A1A1AA",
   forecast: "#1F5C3B",
   actual: "#52525B",
 };
@@ -119,29 +118,33 @@ export function MonthlySpendChart({ monthly, months = 6 }) {
   );
 }
 
-/** Eight weeks of actual spend, then four forecast weeks, with the last-week baseline. */
+/**
+ * Actual weekly spend (when the API gives history), then the four forecast weeks.
+ * The whole-company view has no history, so it shows the forecast weeks only.
+ */
 export function ForecastChart({ forecast }) {
-  const baseline = Number(forecast.baseline_last_week);
-  const lastActual = forecast.history.at(-1);
+  const history = forecast.history || [];
+  const lastActual = history.at(-1);
+  const toNumber = (value) =>
+    value === null || value === undefined ? null : Number(value);
   const data = [
-    ...forecast.history.map((entry) => ({
+    ...history.map((entry) => ({
       label: formatDate(entry.week_start, { year: undefined }),
-      actual: Number(entry.actual),
-      predicted: entry === lastActual ? Number(entry.actual) : null,
-      baseline: null,
+      actual: toNumber(entry.actual),
+      // joins the forecast line to the last actual week
+      predicted: entry === lastActual ? toNumber(entry.actual) : null,
     })),
     ...forecast.weeks.map((entry) => ({
       label: formatDate(entry.week_start, { year: undefined }),
       actual: null,
       predicted: Number(entry.predicted),
-      baseline,
     })),
   ];
   return (
     <div
       className="h-72"
       role="img"
-      aria-label={`Weekly spend: last 8 weeks actual and next 4 weeks forecast. ${forecast.weeks.map((entry) => `Week of ${entry.week_start}: ${formatMoney(entry.predicted)}`).join("; ")}`}
+      aria-label={`Weekly spend: ${history.length ? `last ${history.length} weeks actual and ` : ""}next ${forecast.weeks.length} weeks forecast. ${forecast.weeks.map((entry) => `Week of ${entry.week_start}: ${formatMoney(entry.predicted)}`).join("; ")}`}
     >
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart
@@ -164,13 +167,15 @@ export function ForecastChart({ forecast }) {
               <span style={{ color: "#71717a" }}>{value}</span>
             )}
           />
-          <Bar
-            dataKey="actual"
-            name="Actual"
-            fill={CHART.history}
-            radius={[6, 6, 6, 6]}
-            maxBarSize={34}
-          />
+          {history.length > 0 && (
+            <Bar
+              dataKey="actual"
+              name="Actual"
+              fill={CHART.history}
+              radius={[6, 6, 6, 6]}
+              maxBarSize={34}
+            />
+          )}
           <Line
             dataKey="predicted"
             name="Forecast"
@@ -178,15 +183,6 @@ export function ForecastChart({ forecast }) {
             strokeWidth={2.5}
             dot={{ r: 3.5, fill: CHART.forecast }}
             connectNulls={false}
-            isAnimationActive={false}
-          />
-          <Line
-            dataKey="baseline"
-            name="Last-week baseline"
-            stroke={CHART.baseline}
-            strokeDasharray="5 5"
-            strokeWidth={1.5}
-            dot={false}
             isAnimationActive={false}
           />
         </ComposedChart>

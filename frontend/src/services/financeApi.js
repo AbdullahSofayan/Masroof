@@ -2,8 +2,9 @@
 // Flow (main + ML contract v0.4, 18 Nov): the department manager is the only approval step, so
 // Finance does not review requests. Finance sees the company picture, sets monthly budgets and
 // category limits, and reads the AI summary and the forecast.
-// With USE_MOCK the data lives in browser storage. Real routes for budgets, limits, the dashboard,
-// the AI summary and the forecast do not exist on main yet; the paths below are PROPOSALS.
+// With USE_MOCK the data lives in browser storage. In real mode it calls main's routes:
+// /departments, /categories, /expenses, /budgets, /expense-limits,
+// /dashboard/finance/anomalies, /forecast and /forecast/all.
 import { PERMISSIONS, STATUS, hasPermission } from "../utils/constants";
 import { today } from "../utils/formatters";
 import {
@@ -56,9 +57,15 @@ export function aiView(expense) {
           reasons: expense.risk_justification || [],
         }
       : null;
+  // main's ExpenseResponse: ai_analysis {risk_level, reasons: [{code, text_en, text_ar}]}
   const level = expense.ai_analysis?.risk_level?.toLowerCase();
   return RISK_LEVELS.includes(level)
-    ? { risk_level: level, reasons: [] }
+    ? {
+        risk_level: level,
+        reasons: Array.isArray(expense.ai_analysis.reasons)
+          ? expense.ai_analysis.reasons
+          : [],
+      }
     : null;
 }
 
@@ -90,6 +97,32 @@ export function normalizeExpense(expense, departments = []) {
     status: effectiveStatus(expense.status),
     ai: aiView(expense),
     warnings: expense.warnings || [],
+  };
+}
+
+/**
+ * GET /forecast/all -> the shape ForecastPage uses. The company total becomes `weeks`;
+ * there is no history or baseline for the whole company, so `history` is empty.
+ */
+export function normalizeAllForecast(data) {
+  const weeks = (data?.company_weeks || []).map((week) => ({
+    week_start: week.week_start,
+    predicted: money(week.predicted).toFixed(2),
+  }));
+  return {
+    department_id: null,
+    model: data?.model || "linear_regression",
+    generated_for_week:
+      data?.generated_for_week || weeks[0]?.week_start || null,
+    history: [],
+    weeks,
+    departments: (data?.departments || []).map((row) => ({
+      department_id: row.department_id,
+      department_name: row.department_name,
+      total_predicted: money(row.total_predicted).toFixed(2),
+      weeks: row.weeks || [],
+    })),
+    skipped: data?.skipped || [],
   };
 }
 
@@ -508,37 +541,73 @@ export const financeApi = {
   },
 
   /**
-   * Next four weekly totals for one department (or all when null).
-   * PROPOSED contract — where the forecast is served from is still open (ML contract F4).
+   * Next four weekly totals for one department, or for the whole company when null.
+   * One department: GET /forecast?department_id= (history, weeks, baseline_last_week).
+   * All departments: GET /forecast/all, normalized by normalizeAllForecast().
    */
   async forecast(departmentId = null) {
     if (!USE_MOCK)
-      return request(
-        `/forecast${departmentId ? `?department_id=${departmentId}` : ""}`,
-      );
+      return departmentId
+        ? request(`/forecast?department_id=${Number(departmentId)}`)
+        : normalizeAllForecast(await request("/forecast/all"));
     await sleep();
     financeUser();
-    const ids = departmentId
-      ? [Number(departmentId)]
-      : financeDepartments.map((entry) => entry.id);
-    if (ids.some((id) => !forecastSeeds[id]))
-      throw new ApiError("No forecast is available for this department.", 404);
     const firstWeek = weekStart(today());
-    const add = (key, index) =>
-      ids.reduce((total, id) => total + forecastSeeds[id][key][index], 0);
-    return {
-      department_id: departmentId ? Number(departmentId) : null,
+    const weeksOf = (values) =>
+      values.map((value, index) => ({
+        week_start: addDays(firstWeek, index * 7),
+        predicted: money(value).toFixed(2),
+      }));
+    if (departmentId) {
+      const seed = forecastSeeds[Number(departmentId)];
+      if (!seed)
+        throw new ApiError(
+          "No forecast is available for this department.",
+          404,
+        );
+      return {
+        department_id: Number(departmentId),
+        model: "linear_regression",
+        generated_for_week: firstWeek,
+        history: seed.history.map((value, index) => ({
+          week_start: addDays(firstWeek, (index - 8) * 7),
+          actual: money(value).toFixed(2),
+        })),
+        weeks: weeksOf(seed.predicted),
+        baseline_last_week: money(seed.history.at(-1)).toFixed(2),
+      };
+    }
+    // Same shape as the backend's GET /forecast/all, then the same normalizer as real mode.
+    const departments = financeDepartments
+      .filter((entry) => forecastSeeds[entry.id])
+      .map((entry) => ({
+        department_id: entry.id,
+        department_name: entry.name,
+        weeks: weeksOf(forecastSeeds[entry.id].predicted),
+        total_predicted: money(
+          forecastSeeds[entry.id].predicted.reduce((a, b) => a + b, 0),
+        ).toFixed(2),
+      }))
+      .sort((a, b) => Number(b.total_predicted) - Number(a.total_predicted));
+    return normalizeAllForecast({
       model: "linear_regression",
       generated_for_week: firstWeek,
-      history: Array.from({ length: 8 }, (_, index) => ({
-        week_start: addDays(firstWeek, (index - 8) * 7),
-        actual: add("history", index).toFixed(2),
-      })),
-      weeks: Array.from({ length: 4 }, (_, index) => ({
-        week_start: addDays(firstWeek, index * 7),
-        predicted: add("predicted", index).toFixed(2),
-      })),
-      baseline_last_week: add("history", 7).toFixed(2),
-    };
+      departments,
+      company_weeks: weeksOf(
+        [0, 1, 2, 3].map((index) =>
+          departments.reduce(
+            (total, row) => total + Number(row.weeks[index].predicted),
+            0,
+          ),
+        ),
+      ),
+      skipped: financeDepartments
+        .filter((entry) => !forecastSeeds[entry.id])
+        .map((entry) => ({
+          department_id: entry.id,
+          department_name: entry.name,
+          reason: "Not enough history to forecast.",
+        })),
+    });
   },
 };

@@ -18,7 +18,8 @@ vi.stubGlobal("localStorage", {
   removeItem: (key) => storage.delete(key),
 });
 vi.stubGlobal("window", new EventTarget());
-const { api, getToken, readData, requestLogin } = await import("./api");
+const { api, getToken, readData, requestLogin, normalizeProfile } =
+  await import("./api");
 const login = (username = "sara") => api.login(username, DEMO_PASSWORD);
 const payload = {
   amount: "245.50",
@@ -31,6 +32,17 @@ beforeEach(() => {
   storage.clear();
   api.logout();
 });
+describe("backend role names", () => {
+  it("maps finance_admin to the frontend's finance role", () => {
+    expect(normalizeProfile({ id: 1, role: "finance_admin" })).toEqual({
+      id: 1,
+      role: "finance",
+    });
+    expect(normalizeProfile({ id: 2, role: "manager" }).role).toBe("manager");
+    expect(normalizeProfile(null)).toBeNull();
+  });
+});
+
 describe("authentication and permission scoping", () => {
   it("sends real login credentials as JSON", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue({

@@ -12,8 +12,13 @@ vi.stubGlobal("localStorage", {
 });
 vi.stubGlobal("window", new EventTarget());
 const { api } = await import("./api");
-const { financeApi, effectiveStatus, normalizeExpense, budgetUsage } =
-  await import("./financeApi");
+const {
+  financeApi,
+  effectiveStatus,
+  normalizeExpense,
+  budgetUsage,
+  normalizeAllForecast,
+} = await import("./financeApi");
 const login = (username = "finance") => api.login(username, DEMO_PASSWORD);
 const [YEAR, MONTH] = today().split("-").map(Number);
 
@@ -118,6 +123,36 @@ describe("backend response shapes", () => {
         ai,
       }).ai,
     ).toEqual(ai);
+  });
+});
+
+describe("main's ai_analysis (29 Nov)", () => {
+  it("keeps the reasons, not just the risk level", () => {
+    const reasons = [
+      { code: "R01", text_en: "Far above usual spend", text_ar: "أعلى بكثير" },
+    ];
+    expect(
+      normalizeExpense({
+        id: 2,
+        amount: 10,
+        category: { id: 1, name: "X" },
+        expense_date: "2026-11-01",
+        status: "pending",
+        ai_analysis: { risk_level: "HIGH", reasons },
+      }).ai,
+    ).toEqual({ risk_level: "high", reasons });
+  });
+  it("treats a missing or odd reasons field as no reasons", () => {
+    expect(
+      normalizeExpense({
+        id: 3,
+        amount: 10,
+        category: { id: 1, name: "X" },
+        expense_date: "2026-11-01",
+        status: "pending",
+        ai_analysis: { risk_level: "low", reasons: null },
+      }).ai,
+    ).toEqual({ risk_level: "low", reasons: [] });
   });
 });
 
@@ -262,6 +297,74 @@ describe("forecast", () => {
       expect(new Date(`${week.week_start}T00:00:00Z`).getUTCDay()).toBe(0),
     );
     expect(forecast.baseline_last_week).toBe(forecast.history.at(-1).actual);
+  });
+});
+
+describe("forecast for all departments (GET /forecast/all)", () => {
+  const backend = {
+    model: "linear_regression",
+    generated_for_week: "2026-11-29",
+    departments: [
+      {
+        department_id: 2,
+        department_name: "Sales",
+        weeks: [{ week_start: "2026-11-29", predicted: "900.00" }],
+        total_predicted: "3600.00",
+      },
+    ],
+    company_weeks: [
+      { week_start: "2026-11-29", predicted: "1000.5" },
+      { week_start: "2026-12-06", predicted: 1100 },
+      { week_start: "2026-12-13", predicted: "1200.00" },
+      { week_start: "2026-12-20", predicted: "1300.00" },
+    ],
+    skipped: [{ department_id: 9, department_name: "New", reason: "x" }],
+  };
+  it("maps company_weeks to weeks and keeps the department ranking", () => {
+    const result = normalizeAllForecast(backend);
+    expect(result).toMatchObject({
+      department_id: null,
+      history: [],
+      weeks: [
+        { week_start: "2026-11-29", predicted: "1000.50" },
+        { week_start: "2026-12-06", predicted: "1100.00" },
+        { week_start: "2026-12-13", predicted: "1200.00" },
+        { week_start: "2026-12-20", predicted: "1300.00" },
+      ],
+      departments: [
+        {
+          department_id: 2,
+          department_name: "Sales",
+          total_predicted: "3600.00",
+        },
+      ],
+      skipped: [{ department_id: 9 }],
+    });
+    expect(result).not.toHaveProperty("baseline_last_week");
+  });
+  it("survives an empty response", () => {
+    expect(normalizeAllForecast({})).toMatchObject({
+      weeks: [],
+      departments: [],
+      skipped: [],
+      history: [],
+    });
+  });
+  it("demo mode returns the same shape, with weeks that add up", async () => {
+    await login();
+    const all = await financeApi.forecast(null);
+    expect(all.history).toEqual([]);
+    expect(all.weeks).toHaveLength(4);
+    expect(all.departments.length).toBeGreaterThan(0);
+    const totals = all.departments.map((row) => Number(row.total_predicted));
+    expect(totals).toEqual([...totals].sort((a, b) => b - a));
+    all.weeks.forEach((week, index) => {
+      const byDepartment = all.departments.reduce(
+        (total, row) => total + Number(row.weeks[index].predicted),
+        0,
+      );
+      expect(Number(week.predicted)).toBeCloseTo(byDepartment, 2);
+    });
   });
 });
 
