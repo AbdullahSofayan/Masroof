@@ -207,6 +207,12 @@ async function receiptStore(mode, action) {
     db.close();
   }
 }
+// The backend calls the finance role "finance_admin"; the frontend's routes and permissions use "finance".
+const ROLE_ALIASES = Object.freeze({ finance_admin: "finance" });
+export function normalizeProfile(profile) {
+  if (!profile) return profile;
+  return { ...profile, role: ROLE_ALIASES[profile.role] || profile.role };
+}
 export function requestLogin(username, password) {
   return request("/auth/login", {
     method: "POST",
@@ -236,7 +242,7 @@ export const api = {
     }
   },
   async me() {
-    if (!USE_MOCK) return request("/auth/me");
+    if (!USE_MOCK) return normalizeProfile(await request("/auth/me"));
     await sleep();
     return structuredClone(actor());
   },
