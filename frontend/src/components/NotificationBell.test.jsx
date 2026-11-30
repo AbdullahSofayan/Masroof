@@ -73,9 +73,9 @@ it("shows employees their decisions and notes, marks a clicked alert read and op
 
 it("shows managers their pending review queue and persists mark-all across mounts", async () => {
   await mount("khalid");
-  expect(badge()).toBe("5");
+  expect(badge()).toBe("6");
   await open();
-  expect(feed().textContent).toContain("5 unread");
+  expect(feed().textContent).toContain("6 unread");
   expect(feed().textContent).toContain("Figma Professional");
   expect(feed().querySelector('a[href="/manager/expenses/112"]')).toBeNull();
   expect(feed().querySelector('a[href="/manager/expenses/109"]')).toBeTruthy();
@@ -89,7 +89,7 @@ it("shows managers their pending review queue and persists mark-all across mount
   expect(feed().textContent).toContain("0 unread");
   expect(
     JSON.parse(localStorage.getItem("masroof_read_notifications_8")),
-  ).toHaveLength(5);
+  ).toHaveLength(6);
 
   await act(async () => root.render(null));
   await mount("khalid");
@@ -151,5 +151,5 @@ it("deduplicates overlapping approval and high-value alerts for admins", async (
   expect(
     feed().querySelectorAll('a[href="/manager/expenses/109"]'),
   ).toHaveLength(1);
-  expect(feed().querySelectorAll("li")).toHaveLength(6);
+  expect(feed().querySelectorAll("li")).toHaveLength(7);
 });

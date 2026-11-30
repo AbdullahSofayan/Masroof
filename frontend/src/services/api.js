@@ -15,7 +15,11 @@ import {
   validateReceipt,
 } from "../utils/constants";
 import { today } from "../utils/formatters";
-import { LEGACY_DATA_KEY, migrateDemoData } from "./demoMigration";
+import {
+  LEGACY_DATA_KEY,
+  migrateAiAnalysis,
+  migrateDemoData,
+} from "./demoMigration";
 import {
   createDemoData,
   demoCategories,
@@ -99,6 +103,22 @@ export function actor() {
   }
   return user;
 }
+// Mirrors GET /expenses for managers: pending first, by risk (high, medium, low, unscored),
+// oldest first within a risk level; everything else newest first.
+const RISK_RANK = { high: 0, medium: 1, low: 2 };
+const riskRank = (entry) =>
+  RISK_RANK[String(entry.ai_analysis?.risk_level || "").toLowerCase()] ?? 3;
+export function managerQueueOrder(a, b) {
+  const aPending = a.status === STATUS.PENDING;
+  const bPending = b.status === STATUS.PENDING;
+  if (aPending !== bPending) return aPending ? -1 : 1;
+  if (!aPending) return b.id - a.id;
+  return (
+    riskRank(a) - riskRank(b) ||
+    a.created_at.localeCompare(b.created_at) ||
+    a.id - b.id
+  );
+}
 export function readData() {
   const current = localStorage.getItem(STORAGE_KEYS.DATA);
   const stored = current ?? localStorage.getItem(LEGACY_DATA_KEY);
@@ -106,7 +126,7 @@ export function readData() {
   try {
     const result = JSON.parse(stored);
     if (Array.isArray(result))
-      return current ? result : migrateDemoData(result);
+      return current ? result.map(migrateAiAnalysis) : migrateDemoData(result);
   } catch {
     /* Recover invalid demo storage. */
   }
@@ -135,6 +155,13 @@ function assertEditable(user, expense) {
     throw new ApiError("Only the requester can change this expense.", 403);
   if (!EDITABLE_STATUSES.includes(expense.status))
     throw new ApiError("This expense can no longer be edited.", 409);
+}
+// Like the API, only the department's manager receives ai_analysis (risk level + reasons).
+function forViewer(user, expense) {
+  const copy = structuredClone(expense);
+  if (user.role !== "manager" || user.department_id !== expense.department?.id)
+    copy.ai_analysis = null;
+  return copy;
 }
 function findExpense(data, id) {
   const expense = data.find((entry) => entry.id === Number(id));
@@ -297,9 +324,15 @@ export const api = {
           : entry.department.id === user.department_id,
       )
       .filter((entry) => !status || entry.status === status)
-      .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id);
+      .sort(
+        view === "department" && user.role === "manager"
+          ? managerQueueOrder
+          : (a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id,
+      );
     return {
-      items: structuredClone(expenses.slice((page - 1) * size, page * size)),
+      items: expenses
+        .slice((page - 1) * size, page * size)
+        .map((entry) => forViewer(user, entry)),
       total: expenses.length,
       page,
       size,
@@ -323,7 +356,7 @@ export const api = {
   async getExpense(id) {
     if (!USE_MOCK) return request(`/expenses/${id}`);
     await sleep();
-    return structuredClone(findExpense(readData(), id));
+    return forViewer(actor(), findExpense(readData(), id));
   },
   async createExpense(payload) {
     if (!USE_MOCK)

@@ -223,13 +223,13 @@ describe("UI behavior with unavailable browser animation APIs", () => {
       host.querySelector('[aria-label="Clear category filter"]'),
     ).toBeNull();
     expect(host.querySelectorAll("tbody tr")).toHaveLength(PAGE_SIZE);
-    expect(ledger.textContent).toContain("1–6 of 13 expenses");
+    expect(ledger.textContent).toContain("1–6 of 14 expenses");
     expect(host.querySelector('a[href="/manager/expenses/112"]')).toBeNull();
     await act(async () =>
       host.querySelector('[aria-label="Next page"]').click(),
     );
     await act(async () => button("View expenses by category").click());
-    expect(ledger.textContent).toContain("1–6 of 13 expenses");
+    expect(ledger.textContent).toContain("1–6 of 14 expenses");
     expect(scroll).toHaveBeenCalledTimes(3);
   });
 
@@ -635,6 +635,40 @@ describe("UI behavior with unavailable browser animation APIs", () => {
     ]);
     expect(host.querySelector("dialog")).toBeNull();
     expect(host.textContent).toContain("0 expenses");
+  });
+
+  it("shows AI reasons (text_en) to the department manager without any score", async () => {
+    state.user = demoUsers.find((user) => user.username === "khalid");
+    vi.spyOn(api, "getExpense").mockResolvedValue(createDemoData()[0]);
+    await render(
+      router(
+        <Routes>
+          <Route path="/manager/expenses/:id" element={<ExpenseReviewPage />} />
+        </Routes>,
+        "/manager/expenses/101",
+      ),
+    );
+    expect(host.textContent).toContain("AI review insights");
+    expect(host.textContent).toContain("High risk");
+    expect(host.textContent).toContain(
+      "Amount is much higher than usual for this department in this category",
+    );
+    expect(host.textContent).toContain("possible split to stay under a limit");
+    expect(host.textContent).not.toMatch(/score/i);
+  });
+
+  it("hides AI reasons from anyone who is not the department manager", async () => {
+    state.user = demoUsers.find((user) => user.username === "finance");
+    vi.spyOn(api, "getExpense").mockResolvedValue(createDemoData()[0]);
+    await render(
+      router(
+        <Routes>
+          <Route path="/manager/expenses/:id" element={<ExpenseReviewPage />} />
+        </Routes>,
+        "/manager/expenses/101",
+      ),
+    );
+    expect(host.textContent).not.toContain("AI review insights");
   });
 
   it("requires a receipt for approval while allowing note-backed rejection and changes", async () => {

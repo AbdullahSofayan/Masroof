@@ -112,7 +112,7 @@ describe("authentication and permission scoping", () => {
         (entry) => entry.status === STATUS.PENDING && entry.department.id === 2,
       ),
     ).toBe(true);
-    expect(queue.total).toBe(6);
+    expect(queue.total).toBe(7);
     await expect(
       api.updateExpense(101, { description: "Manager edit" }),
     ).rejects.toMatchObject({ status: 403 });
@@ -251,6 +251,71 @@ describe("manager decisions and append-only approval history", () => {
     await login("khalid");
     await expect(api.decide(112, DECISION.APPROVE)).rejects.toMatchObject({
       status: 403,
+    });
+  });
+});
+
+describe("AI analysis (risk level + reasons)", () => {
+  it("returns reasons with text_en only to the department manager and never a score", async () => {
+    await login();
+    const own = await api.getExpense(101);
+    expect(own.ai_analysis).toBeNull();
+    const ownList = await api.listExpenses({ view: "own" });
+    expect(ownList.items.every((entry) => entry.ai_analysis === null)).toBe(
+      true,
+    );
+    await login("khalid");
+    const reviewed = await api.getExpense(101);
+    expect(reviewed.ai_analysis.risk_level).toBe("high");
+    expect(reviewed.ai_analysis).not.toHaveProperty("warnings");
+    expect(reviewed.ai_analysis).not.toHaveProperty("anomaly_score");
+    expect(reviewed.ai_analysis).not.toHaveProperty("score");
+    expect(reviewed.ai_analysis.reasons.map((item) => item.code)).toContain(
+      "possible_split_request",
+    );
+    for (const item of reviewed.ai_analysis.reasons)
+      expect(Object.keys(item).sort()).toEqual(["code", "text_ar", "text_en"]);
+  });
+  it("flags both same-day requests of a possible split", async () => {
+    await login("khalid");
+    const { items } = await api.listExpenses({ status: STATUS.PENDING });
+    const split = items.filter((entry) =>
+      entry.ai_analysis?.reasons.some(
+        (item) => item.code === "possible_split_request",
+      ),
+    );
+    expect(split.map((entry) => entry.id).sort()).toEqual([101, 115]);
+    expect(new Set(split.map((entry) => entry.expense_date)).size).toBe(1);
+  });
+  it("keeps the backend's risk order for the manager's pending queue", async () => {
+    await login("khalid");
+    const { items } = await api.listExpenses();
+    const pending = items.filter((entry) => entry.status === STATUS.PENDING);
+    expect(items.slice(0, pending.length)).toEqual(pending);
+    expect(pending.map((entry) => entry.id)).toEqual([
+      109, 101, 115, 103, 104, 112, 102,
+    ]);
+    const reviewed = items.slice(pending.length).map((entry) => entry.id);
+    expect(reviewed).toEqual([...reviewed].sort((a, b) => b - a));
+  });
+  it("migrates saved demo data that still uses warnings and a score", async () => {
+    const data = readData();
+    data[0].ai_analysis = {
+      anomaly_score: 0.74,
+      risk_level: "High",
+      warnings: ["Old warning"],
+    };
+    storage.set(STORAGE_KEYS.DATA, JSON.stringify(data));
+    await login("khalid");
+    expect((await api.getExpense(data[0].id)).ai_analysis).toEqual({
+      risk_level: "high",
+      reasons: [
+        {
+          code: "legacy_warning",
+          text_en: "Old warning",
+          text_ar: "Old warning",
+        },
+      ],
     });
   });
 });
