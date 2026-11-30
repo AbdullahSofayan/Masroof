@@ -1,6 +1,41 @@
 import { expect, it } from "vitest";
-import { migrateDemoData } from "./demoMigration";
+import { migrateAiAnalysis, migrateDemoData } from "./demoMigration";
 import { STATUS } from "../utils/constants";
+
+it("migrates legacy warnings without copying them into text_ar", () => {
+  const { ai_analysis } = migrateAiAnalysis({
+    id: 1,
+    ai_analysis: {
+      anomaly_score: 0.74,
+      risk_level: "High",
+      warnings: ["Amount is far above usual", "Weekend purchase"],
+    },
+  });
+  expect(ai_analysis).toEqual({
+    risk_level: "high",
+    reasons: [
+      {
+        code: "legacy_warning",
+        text_en: "Amount is far above usual",
+        text_ar: "",
+      },
+      { code: "legacy_warning", text_en: "Weekend purchase", text_ar: "" },
+    ],
+  });
+  for (const reason of ai_analysis.reasons)
+    expect(reason.text_ar).not.toBe(reason.text_en);
+});
+
+it("leaves API-shaped reasons and their Arabic text untouched", () => {
+  const expense = {
+    id: 2,
+    ai_analysis: {
+      risk_level: "medium",
+      reasons: [{ code: "R01", text_en: "Round amount", text_ar: "مبلغ" }],
+    },
+  };
+  expect(migrateAiAnalysis(expense)).toBe(expense);
+});
 
 it("preserves saved request contents while migrating legacy statuses and categories", () => {
   const original = [

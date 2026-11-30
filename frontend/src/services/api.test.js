@@ -307,15 +307,18 @@ describe("AI analysis (risk level + reasons)", () => {
     };
     storage.set(STORAGE_KEYS.DATA, JSON.stringify(data));
     await login("khalid");
-    expect((await api.getExpense(data[0].id)).ai_analysis).toEqual({
+    const migrated = (await api.getExpense(data[0].id)).ai_analysis;
+    expect(migrated).toEqual({
       risk_level: "high",
       reasons: [
         {
           code: "legacy_warning",
           text_en: "Old warning",
-          text_ar: "Old warning",
+          text_ar: "",
         },
       ],
     });
+    // The English warning must not be duplicated into the Arabic line.
+    expect(migrated.reasons[0].text_ar).not.toBe(migrated.reasons[0].text_en);
   });
 });
