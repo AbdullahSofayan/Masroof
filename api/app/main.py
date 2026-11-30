@@ -1,8 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-# Importing the models package registers all ORM models before create_all.
-import app.models  # noqa: F401
 from app.core.config import settings
 from app.db.session import Base, SessionLocal, engine
 from app.routes import auth, expenses, finance, users
