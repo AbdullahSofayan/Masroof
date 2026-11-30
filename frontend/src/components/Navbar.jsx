@@ -20,7 +20,7 @@ import {
   useNavigate,
 } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { api, USE_MOCK } from "../services/api";
+import { api } from "../services/api";
 import { canUseFinance, homeFor, STATUS } from "../utils/constants";
 import { recordName } from "../utils/expenseFields";
 import { formatDate, initials, userDisplayName } from "../utils/formatters";
@@ -160,7 +160,7 @@ export default function Navbar() {
           Expense management, considered.
         </span>
         <div className="ml-auto flex min-w-0 items-center gap-3 sm:gap-5">
-          {USE_MOCK && (
+          {false && (
             <span className="hidden rounded-full border border-zinc-200 bg-[#F6F6F4] px-3 py-1.5 text-[10px] font-medium text-zinc-500 sm:inline-flex">
               Demo workspace
             </span>

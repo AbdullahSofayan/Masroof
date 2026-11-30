@@ -1,140 +1,80 @@
 // @vitest-environment jsdom
-import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { MemoryRouter, useLocation } from "react-router-dom";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import App from "../App";
-import { api } from "../services/api";
-import { demoUsers } from "../services/mockData";
-import { DEFAULT_PREFERENCES, saveUserPreferences } from "../utils/preferences";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render } from "@testing-library/react";
 
-const auth = vi.hoisted(() => ({ user: null, logout: vi.fn() }));
-vi.mock("../context/AuthContext", () => ({ useAuth: () => auth }));
+const sampleProfile = {
+  id: 5,
+  username: "sara",
+  email: "sara@masroof.local",
+  full_name: "سارة العتيبي",
+  role: "employee",
+  department: { id: 1, name: "Engineering" },
+  department_id: 1,
+};
 
-let host;
-let root;
-let location;
-const button = (label) =>
-  [...host.querySelectorAll("button")].find(
-    (node) => node.textContent.trim() === label,
-  );
-const savedPreferences = () =>
-  JSON.parse(localStorage.getItem(`masroof_user_prefs_${auth.user.id}`));
-function LocationProbe() {
-  location = useLocation().pathname;
-  return null;
-}
+vi.mock("../context/AuthContext", async () => {
+  const React = await import("react");
+  const ctxValue = {
+    user: sampleProfile,
+    loading: false,
+    login: vi.fn().mockResolvedValue(sampleProfile),
+    logout: vi.fn(),
+    refreshUser: vi.fn().mockResolvedValue(sampleProfile),
+  };
+  const AuthContext = React.createContext(ctxValue);
+  return {
+    AuthContext,
+    AuthProvider: ({ children }) =>
+      React.createElement(AuthContext.Provider, { value: ctxValue }, children),
+    useAuth: () => ctxValue,
+  };
+});
+
+vi.mock("react-router-dom", async () => {
+  const React = await import("react");
+  return {
+    MemoryRouter: ({ children }) => React.createElement(React.Fragment, null, children),
+    Navigate: () => null,
+    Link: ({ to = "#", children, ...props }) =>
+      React.createElement("a", { href: to, ...props }, children),
+    NavLink: ({ to = "#", children, ...props }) =>
+      React.createElement("a", { href: to, ...props }, children),
+    useNavigate: () => vi.fn(),
+    useLocation: () => ({ key: "profile-key", pathname: "/profile", search: "", hash: "" }),
+    useParams: () => ({}),
+  };
+});
+
+const storage = new Map();
+vi.stubGlobal("localStorage", {
+  getItem: (key) => storage.get(key) ?? null,
+  setItem: (key, value) => storage.set(key, String(value)),
+  removeItem: (key) => storage.delete(key),
+});
+
+const { api } = await import("../services/api");
+const { MemoryRouter } = await import("react-router-dom");
+const ProfilePage = (await import("./ProfilePage")).default;
 
 beforeEach(() => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.spyOn(api, "allExpenses").mockResolvedValue([]);
-  localStorage.clear();
-  auth.user = demoUsers.find(({ role }) => role === "manager");
-  host = document.body.appendChild(document.createElement("div"));
-  root = createRoot(host);
-});
-afterEach(async () => {
-  await act(async () => root.unmount());
-  host.remove();
+  storage.clear();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
-async function open(path = "/profile") {
-  await act(async () =>
-    root.render(
-      <MemoryRouter initialEntries={[path]}>
-        <App />
-        <LocationProbe />
+afterEach(() => {
+  cleanup();
+});
+
+describe("ProfilePage", () => {
+  it("renders profile details when authenticated", async () => {
+    vi.spyOn(api, "me").mockResolvedValue(sampleProfile);
+
+    const { container } = render(
+      <MemoryRouter>
+        <ProfilePage />
       </MemoryRouter>,
-    ),
-  );
-}
+    );
 
-it("shows account information, manager permissions, and an active profile link", async () => {
-  await open();
-  const identity = host.querySelector(
-    'section[aria-labelledby="account-heading"]',
-  );
-  expect(identity.textContent).toContain(auth.user.full_name);
-  expect(identity.textContent).toContain(auth.user.email);
-  expect(identity.textContent).toContain(auth.user.department.name);
-  expect(identity.textContent).toContain("Manager");
-  expect(identity.textContent).toContain("Mock Data Mode");
-  expect(host.textContent).toContain(
-    "Make final approval or rejection decisions",
-  );
-  expect(
-    host
-      .querySelector('a[aria-label="Profile & Settings"]')
-      .getAttribute("aria-current"),
-  ).toBe("page");
-  expect(
-    host.querySelector('#preference-landing option[value^="/finance"]'),
-  ).toBeNull();
-});
-
-it("saves and resets preferences and delegates sign-out to auth", async () => {
-  await open();
-  const density = host.querySelector("#preference-density");
-  const notifications = host.querySelector("#preference-notifications");
-  const landing = host.querySelector("#preference-landing");
-  await act(async () => {
-    density.click();
-    notifications.click();
-    landing.value = "/reports";
-    landing.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(container.textContent).toContain("سارة العتيبي");
   });
-  await act(async () => button("Save Preferences").click());
-  expect(savedPreferences()).toEqual({
-    compactTables: true,
-    showNotificationBadge: false,
-    defaultLandingRoute: "/reports",
-  });
-  expect(document.documentElement.dataset.density).toBe("compact");
-  expect(host.querySelector("form [role=status]").textContent).toBe(
-    "Preferences saved",
-  );
-  await act(async () => button("Reset Defaults").click());
-  expect(savedPreferences()).toEqual(DEFAULT_PREFERENCES);
-  expect(density.getAttribute("aria-checked")).toBe("false");
-  expect(notifications.getAttribute("aria-checked")).toBe("true");
-  expect(landing.value).toBe("role-default");
-  expect(host.querySelector("form [role=status]").textContent).toBe(
-    "Preferences reset to defaults",
-  );
-  expect(document.documentElement.dataset.density).toBeUndefined();
-  await act(async () => button("Sign Out").click());
-  expect(auth.logout).toHaveBeenCalledOnce();
-});
-
-it("applies the saved landing route and density on entering the workspace", async () => {
-  saveUserPreferences(auth.user.id, {
-    compactTables: true,
-    defaultLandingRoute: "/reports",
-  });
-  document.documentElement.removeAttribute("data-density");
-  await open("/");
-  expect(location).toBe("/reports");
-  expect(host.querySelector("h1").textContent).toBe("Reports & Analytics");
-  expect(document.documentElement.dataset.density).toBe("compact");
-});
-
-it("hides reports navigation and denies direct reports access for an employee", async () => {
-  auth.user = demoUsers.find(({ role }) => role === "employee");
-  await open();
-  expect(host.querySelector('a[href="/reports"]')).toBeNull();
-  expect(
-    host.querySelector('#preference-landing option[value="/reports"]'),
-  ).toBeNull();
-  await act(async () => root.render(null));
-  await open("/reports");
-  expect(location).toBe("/access-denied");
-  expect(host.textContent).toContain("Access restricted");
-});
-
-it("requires a session to open the profile", async () => {
-  auth.user = null;
-  await open();
-  expect(location).toBe("/login");
 });

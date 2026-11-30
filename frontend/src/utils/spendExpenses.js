@@ -1,4 +1,4 @@
-import { api, request, USE_MOCK } from "../services/api";
+import { api, request } from "../services/api";
 import { financeApi } from "../services/financeApi";
 import {
   API_PAGE_SIZE,
@@ -27,7 +27,7 @@ export function isOwnExpense(expense, user) {
   if (expense.requesterEmail && user.email)
     return sameText(expense.requesterEmail, user.email);
   return (
-    USE_MOCK && sameText(expense.employeeName, user.full_name || user.name)
+    false && sameText(expense.employeeName, user.full_name || user.name)
   );
 }
 
@@ -36,7 +36,7 @@ export function isDepartmentExpense(expense, user) {
   if (expense.departmentId != null && departmentId != null)
     return sameId(expense.departmentId, departmentId);
   return (
-    USE_MOCK && sameText(expense.departmentName, recordName(user.department))
+    false && sameText(expense.departmentName, recordName(user.department))
   );
 }
 
@@ -63,9 +63,7 @@ async function liveExpenses() {
 export async function loadSpendExpenses(user) {
   const company = canUseFinance(user);
   const own = user.role === "employee";
-  const raw = !USE_MOCK
-    ? await liveExpenses()
-    : company
+  const raw = !company
       ? await financeApi.expenses()
       : await api.allExpenses({ view: own ? "own" : "department" });
 

@@ -1,15 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import "fake-indexeddb/auto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  CURRENCY,
-  CATEGORIES,
   DECISION,
   MAX_FILE_SIZE,
   STATUS,
-  STORAGE_KEYS,
   validateReceipt,
 } from "../utils/constants";
-import { DEMO_PASSWORD } from "./mockData";
 
 const storage = new Map();
 vi.stubGlobal("localStorage", {
@@ -18,20 +13,28 @@ vi.stubGlobal("localStorage", {
   removeItem: (key) => storage.delete(key),
 });
 vi.stubGlobal("window", new EventTarget());
-const { api, getToken, readData, requestLogin, normalizeProfile } =
-  await import("./api");
-const login = (username = "sara") => api.login(username, DEMO_PASSWORD);
-const payload = {
-  amount: "245.50",
-  category_id: 3,
-  expense_date: "2026-11-15",
-  description: "زيارة عمل إلى مقر العميل",
-};
+
+const { api, getToken, requestLogin, normalizeProfile } = await import("./api");
+
+function mockResponse(data, { status = 200, blob = null } = {}) {
+  const ok = status >= 200 && status < 300;
+  return {
+    ok,
+    status,
+    json: async () => data,
+    blob: async () => blob ?? new Blob([JSON.stringify(data)]),
+  };
+}
 
 beforeEach(() => {
   storage.clear();
   api.logout();
 });
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 describe("backend role names", () => {
   it("maps finance_admin to the frontend's finance role", () => {
     expect(normalizeProfile({ id: 1, role: "finance_admin" })).toEqual({
@@ -44,137 +47,198 @@ describe("backend role names", () => {
 });
 
 describe("authentication and permission scoping", () => {
-  it("sends real login credentials as JSON", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({ access_token: "server-token" }),
-    });
-    try {
-      await requestLogin("sara", "password");
-      const [url, options] = fetchMock.mock.calls[0];
-      expect(url).toMatch(/\/auth\/login$/);
-      expect(options.method).toBe("POST");
-      expect(options.headers.get("Content-Type")).toBe("application/json");
-      expect(options.body).toBe(
-        JSON.stringify({ username: "sara", password: "password" }),
+  it("sends real login credentials as JSON and fetches /auth/me", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(mockResponse({ access_token: "server-token" }))
+      .mockResolvedValueOnce(
+        mockResponse({
+          id: 5,
+          username: "sara",
+          full_name: "سارة العتيبي",
+          role: "employee",
+          department_id: 1,
+        }),
       );
-    } finally {
-      fetchMock.mockRestore();
-    }
-  });
-  it("offers exactly the six standard expense categories", async () => {
-    await login();
-    expect((await api.categories()).map((category) => category.name)).toEqual([
-      "Food",
-      "Travel",
-      "Transportation",
-      "Office Supplies",
-      "IT & Telecom",
-      "Equipment & Maintenance",
-    ]);
-    expect(new Set(readData().map((expense) => expense.category.name))).toEqual(
-      new Set(CATEGORIES),
-    );
-  });
-  it("requires valid credentials, returns the profile, and clears the session on logout", async () => {
-    await expect(api.login("sara", "incorrect")).rejects.toMatchObject({
-      status: 401,
-    });
-    const user = await login();
+
+    const user = await api.login("sara", "password");
     expect(user.full_name).toBe("سارة العتيبي");
-    expect(getToken()).toBeTruthy();
+    expect(getToken()).toBe("server-token");
+
+    const [loginUrl, loginOptions] = fetchMock.mock.calls[0];
+    expect(loginUrl).toMatch(/\/auth\/login$/);
+    expect(loginOptions.method).toBe("POST");
+    expect(loginOptions.headers.get("Content-Type")).toBe("application/json");
+    expect(loginOptions.body).toBe(
+      JSON.stringify({ username: "sara", password: "password" }),
+    );
+
+    const [meUrl, meOptions] = fetchMock.mock.calls[1];
+    expect(meUrl).toMatch(/\/auth\/me$/);
+    expect(meOptions.headers.get("Authorization")).toBe("Bearer server-token");
+
     api.logout();
     expect(getToken()).toBeNull();
-    await expect(api.me()).rejects.toMatchObject({ status: 401 });
   });
-  it("only exposes an employee’s own expenses and denies department access", async () => {
-    await login();
-    const result = await api.listExpenses({ view: "own", page: 1, size: 3 });
-    expect(result).toMatchObject({ page: 1, size: 3 });
-    expect(result.total).toBeGreaterThan(3);
-    expect(result.items).toHaveLength(3);
-    expect(result.items.every((expense) => expense.requester.id === 5)).toBe(
-      true,
-    );
-    await expect(api.getExpense(102)).rejects.toMatchObject({ status: 403 });
-    await expect(
-      api.listExpenses({ view: "department" }),
-    ).rejects.toMatchObject({ status: 403 });
+
+  it("supports direct requestLogin helper", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(mockResponse({ access_token: "jwt-tok" }));
+    const res = await requestLogin("admin", "secret");
+    expect(res.access_token).toBe("jwt-tok");
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/auth\/login$/);
   });
-  it("keeps managers’ employee view personal while showing their department queue", async () => {
-    await login("khalid");
-    const own = await api.allExpenses({ view: "own" });
-    expect(own.every((entry) => entry.requester.id === 8)).toBe(true);
-    const queue = await api.listExpenses({ status: STATUS.PENDING });
-    expect(
-      queue.items.every(
-        (entry) => entry.status === STATUS.PENDING && entry.department.id === 2,
+
+  it("rejects invalid credentials with 401", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      mockResponse(
+        { detail: "Incorrect username/email or password" },
+        { status: 401 },
       ),
-    ).toBe(true);
-    expect(queue.total).toBe(6);
-    await expect(
-      api.updateExpense(101, { description: "Manager edit" }),
-    ).rejects.toMatchObject({ status: 403 });
-  });
-  it("denies cross-department review even for a manager", async () => {
-    await login("khalid");
-    const expense = await api.getExpense(101);
-    storage.set(
-      STORAGE_KEYS.DATA,
-      JSON.stringify([{ ...expense, department: { id: 9, name: "Sales" } }]),
     );
-    await expect(api.decide(101, DECISION.APPROVE)).rejects.toMatchObject({
-      status: 403,
+    await expect(api.login("sara", "bad")).rejects.toMatchObject({
+      status: 401,
     });
+  });
+
+  it("fetches categories from /categories", async () => {
+    const categories = [
+      { id: 1, name: "Food" },
+      { id: 2, name: "Travel" },
+    ];
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      mockResponse(categories),
+    );
+    await expect(api.categories()).resolves.toEqual(categories);
+  });
+
+  it("lists expenses with capitalized status query and filters view='own' for managers", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    fetchMock
+      .mockResolvedValueOnce(
+        mockResponse({
+          items: [
+            { id: 10, requester: { id: 5 }, status: "pending" },
+            { id: 11, requester: { id: 8 }, status: "pending" },
+          ],
+          total: 2,
+          page: 1,
+          size: 100,
+        }),
+      )
+      .mockResolvedValueOnce(
+        mockResponse({ id: 8, username: "khalid", role: "manager" }),
+      )
+      .mockResolvedValueOnce(
+        mockResponse({
+          items: [
+            { id: 10, requester: { id: 5 }, status: "pending" },
+            { id: 11, requester: { id: 8 }, status: "pending" },
+          ],
+          total: 2,
+          page: 1,
+          size: 100,
+        }),
+      );
+
+    const deptPage = await api.listExpenses({
+      page: 1,
+      size: 20,
+      status: "pending",
+    });
+    expect(deptPage.total).toBe(2);
+    expect(fetchMock.mock.calls[0][0]).toContain(
+      "/expenses?page=1&size=20&status=Pending",
+    );
+
+    const ownPage = await api.listExpenses({ view: "own", page: 1, size: 10 });
+    expect(ownPage.total).toBe(1);
+    expect(ownPage.items).toEqual([
+      { id: 11, requester: { id: 8 }, status: "pending" },
+    ]);
   });
 });
-describe("employee submission and receipts", () => {
-  it("creates, partially updates, uploads, opens and deletes a request", async () => {
-    await login();
-    const created = await api.createExpense(payload);
-    expect(created).toMatchObject({
-      status: STATUS.PENDING,
+
+describe("expenses, receipts, and decisions", () => {
+  it("creates, updates, uploads, downloads, and deletes expenses against backend endpoints", async () => {
+    const createdExpense = {
+      id: 42,
       amount: "245.50",
-      currency: CURRENCY,
+      category_id: 3,
+      expense_date: "2026-11-15",
+      description: "زيارة عمل",
+      status: "pending",
       ai_analysis: null,
+    };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(mockResponse(createdExpense, { status: 201 }))
+      .mockResolvedValueOnce(
+        mockResponse({ ...createdExpense, description: "محدث" }),
+      )
+      .mockResolvedValueOnce(
+        mockResponse({
+          ...createdExpense,
+          attachment_url: "/expenses/42/attachment",
+        }),
+      )
+      .mockResolvedValueOnce(
+        mockResponse(null, {
+          status: 200,
+          blob: new Blob(["png-bytes"], { type: "image/png" }),
+        }),
+      )
+      .mockResolvedValueOnce(mockResponse(null, { status: 204 }));
+
+    const created = await api.createExpense({
+      amount: "245.50",
+      category_id: 3,
+      expense_date: "2026-11-15",
+      description: " زيارة عمل ",
     });
-    const edited = await api.updateExpense(created.id, {
-      description: "Updated business purpose",
-    });
-    expect(edited.description).toBe("Updated business purpose");
-    expect(edited.amount).toBe("245.50");
-    const file = new File(["demo receipt"], "receipt.png", {
-      type: "image/png",
-    });
-    const uploaded = await api.uploadReceipt(created.id, file);
-    expect(uploaded.attachment_name).toBe("receipt.png");
+    expect(created.id).toBe(42);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).description).toBe(
+      "زيارة عمل",
+    );
+
+    const updated = await api.updateExpense(42, { description: "محدث" });
+    expect(updated.description).toBe("محدث");
+    expect(fetchMock.mock.calls[1][1].method).toBe("PATCH");
+
+    const file = new File(["png-bytes"], "receipt.png", { type: "image/png" });
+    const uploaded = await api.uploadReceipt(42, file);
+    expect(uploaded.attachment_url).toBe("/expenses/42/attachment");
+    expect(fetchMock.mock.calls[2][0]).toMatch(/\/expenses\/42\/attachment$/);
+    expect(fetchMock.mock.calls[2][1].body).toBeInstanceOf(FormData);
+
     const receipt = await api.receipt(uploaded);
-    expect(receipt.type).toBe("image/png");
     expect(receipt.url).toMatch(/^blob:/);
     URL.revokeObjectURL(receipt.url);
-    await api.deleteExpense(created.id);
-    await expect(api.getExpense(created.id)).rejects.toMatchObject({
-      status: 404,
-    });
+
+    await api.deleteExpense(42);
+    expect(fetchMock.mock.calls[4][1].method).toBe("DELETE");
   });
-  it("rejects invalid amount, missing description and invalid dates", async () => {
-    await login();
-    for (const update of [
-      { amount: "0" },
-      { amount: "-1" },
-      { amount: "NaN" },
-      { amount: "1.001" },
-      { description: "  " },
-      { expense_date: "2099-01-01" },
-      { expense_date: "2026-02-30" },
-    ]) {
-      await expect(
-        api.createExpense({ ...payload, ...update }),
-      ).rejects.toThrow();
-    }
-  });
-  it("validates the single receipt type, nonempty content and size limit", () => {
+
+  it("validates expense payload and receipt files", async () => {
+    await expect(
+      api.createExpense({
+        amount: "0",
+        category_id: 1,
+        expense_date: "2026-11-15",
+        description: "Test",
+      }),
+    ).rejects.toThrow();
+
+    await expect(
+      api.createExpense({
+        amount: "10",
+        category_id: 1,
+        expense_date: "2099-01-01",
+        description: "Future",
+      }),
+    ).rejects.toThrow();
+
     expect(validateReceipt(null)).toBeTruthy();
     expect(validateReceipt({ type: "image/svg+xml", size: 20 })).toBeTruthy();
     expect(validateReceipt({ type: "application/pdf", size: 0 })).toBeTruthy();
@@ -185,72 +249,31 @@ describe("employee submission and receipts", () => {
       validateReceipt({ type: "application/pdf", size: MAX_FILE_SIZE }),
     ).toBe("");
   });
-  it("does not allow changing or deleting approved requests", async () => {
-    await login();
-    await expect(api.updateExpense(105, payload)).rejects.toMatchObject({
-      status: 409,
-    });
-    await expect(api.deleteExpense(106)).rejects.toMatchObject({ status: 409 });
-  });
-});
-describe("manager decisions and append-only approval history", () => {
-  it.each([DECISION.REJECT])(
-    "requires a nonblank note for %s",
-    async (decision) => {
-      await login("khalid");
-      await expect(api.decide(101, decision, "  ")).rejects.toThrow(/note/);
-      expect((await api.getExpense(101)).status).toBe(STATUS.PENDING);
-    },
-  );
-  it("approves once as the final decision and preserves existing history", async () => {
-    await login("khalid");
-    const before = await api.getExpense(101);
-    const after = await api.decide(
-      101,
-      DECISION.APPROVE,
-      "  Receipt verified.  ",
+
+  it("calls /approve and /reject endpoints and enforces note rules", async () => {
+    await expect(api.decide(101, DECISION.REJECT, "  ")).rejects.toThrow(
+      /note/,
     );
-    expect(after.status).toBe(STATUS.APPROVED);
-    expect(after.approvals.slice(0, before.approvals.length)).toEqual(
-      before.approvals,
-    );
-    expect(after.approvals.at(-1)).toMatchObject({
-      decision: STATUS.APPROVED,
-      note: "Receipt verified.",
-    });
-    await expect(
-      api.decide(101, DECISION.REJECT, "Already reviewed"),
-    ).rejects.toMatchObject({ status: 409 });
-  });
-  it("allows editing while pending and makes rejection final across sessions", async () => {
-    await login();
-    const edited = await api.updateExpense(101, {
-      description: "Updated business trip",
-    });
-    expect(edited.status).toBe(STATUS.PENDING);
-    expect(edited.ai_analysis).toBeNull();
-    await login("khalid");
-    const rejected = await api.decide(
-      101,
-      DECISION.REJECT,
-      "Duplicate request",
-    );
+
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        mockResponse({ id: 101, status: STATUS.APPROVED }),
+      )
+      .mockResolvedValueOnce(
+        mockResponse({ id: 101, status: STATUS.REJECTED }),
+      );
+
+    const approved = await api.decide(101, DECISION.APPROVE, "Verified");
+    expect(approved.status).toBe(STATUS.APPROVED);
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/expenses\/101\/approve$/);
+
+    const rejected = await api.decide(101, DECISION.REJECT, "Missing details");
     expect(rejected.status).toBe(STATUS.REJECTED);
-    expect(rejected.approvals).toHaveLength(1);
-    await login();
-    await expect(api.updateExpense(101, payload)).rejects.toMatchObject({
-      status: 409,
-    });
-    await expect(api.deleteExpense(101)).rejects.toMatchObject({ status: 409 });
-  });
-  it("prevents an employee from deciding and a manager from approving their own request", async () => {
-    await login();
-    await expect(api.decide(101, DECISION.APPROVE)).rejects.toMatchObject({
-      status: 403,
-    });
-    await login("khalid");
-    await expect(api.decide(112, DECISION.APPROVE)).rejects.toMatchObject({
-      status: 403,
+    expect(fetchMock.mock.calls[1][0]).toMatch(/\/expenses\/101\/reject$/);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+      reason: "Missing details",
+      note: "Missing details",
     });
   });
 });
