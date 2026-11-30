@@ -3,10 +3,13 @@ import "fake-indexeddb/auto";
 import {
   CURRENCY,
   CATEGORIES,
+  CONFIDENCE,
   DECISION,
   MAX_FILE_SIZE,
   STATUS,
   STORAGE_KEYS,
+  isScannableReceipt,
+  receiptType,
   validateReceipt,
 } from "../utils/constants";
 import { DEMO_PASSWORD } from "./mockData";
@@ -185,12 +188,85 @@ describe("employee submission and receipts", () => {
       validateReceipt({ type: "application/pdf", size: MAX_FILE_SIZE }),
     ).toBe("");
   });
+  it("accepts WebP and JFIF receipts, including JFIF files the browser leaves untyped", () => {
+    expect(
+      validateReceipt({ name: "r.webp", type: "image/webp", size: 9 }),
+    ).toBe("");
+    expect(validateReceipt({ name: "r.jfif", type: "", size: 9 })).toBe("");
+    expect(
+      validateReceipt({ name: "r.jfif", type: "image/pjpeg", size: 9 }),
+    ).toBe("");
+    expect(receiptType({ name: "R.JFIF", type: "" })).toBe("image/jpeg");
+    expect(isScannableReceipt({ name: "r.jfif", type: "" })).toBe(true);
+    expect(isScannableReceipt({ name: "r.pdf", type: "application/pdf" })).toBe(
+      false,
+    );
+    expect(
+      validateReceipt({ name: "r.gif", type: "image/gif", size: 9 }),
+    ).toBeTruthy();
+  });
   it("does not allow changing or deleting approved requests", async () => {
     await login();
     await expect(api.updateExpense(105, payload)).rejects.toMatchObject({
       status: 409,
     });
     await expect(api.deleteExpense(106)).rejects.toMatchObject({ status: 409 });
+  });
+});
+describe("receipt scanning", () => {
+  const image = (name = "receipt.jfif", type = "", content = "jpeg") =>
+    new File([content], name, { type });
+  it("returns the documented scan shape in demo mode, with higher confidence when enhanced", async () => {
+    await login();
+    const first = await api.scanReceipt(image());
+    expect(Object.keys(first).sort()).toEqual(
+      [
+        "category_confidence",
+        "category_id",
+        "confidence",
+        "invoice_date",
+        "merchant_name",
+        "processing_seconds",
+        "suggested_category",
+        "total_amount",
+      ].sort(),
+    );
+    expect(first.category_id).toBe(CATEGORIES.indexOf("Food") + 1);
+    expect(first.confidence.total).toBe(CONFIDENCE.LOW);
+    const enhanced = await api.scanReceipt(image(), { enhanced: true });
+    expect(enhanced.confidence.total).toBe(CONFIDENCE.HIGH);
+  });
+  it("rejects PDFs, empty files and non-employees like the API", async () => {
+    await login();
+    await expect(
+      api.scanReceipt(image("r.pdf", "application/pdf")),
+    ).rejects.toMatchObject({ status: 415 });
+    await expect(
+      api.scanReceipt(image("r.png", "image/png", "")),
+    ).rejects.toMatchObject({ status: 422 });
+    await login("khalid");
+    await expect(api.scanReceipt(image())).rejects.toMatchObject({
+      status: 403,
+    });
+  });
+});
+describe("merchant name", () => {
+  it("stores, keeps and clears the optional merchant name", async () => {
+    await login();
+    const created = await api.createExpense({
+      ...payload,
+      merchant_name: "  Al Tamimi Markets ",
+    });
+    expect(created.merchant_name).toBe("Al Tamimi Markets");
+    const kept = await api.updateExpense(created.id, { description: "New" });
+    expect(kept.merchant_name).toBe("Al Tamimi Markets");
+    const cleared = await api.updateExpense(created.id, {
+      merchant_name: null,
+    });
+    expect(cleared.merchant_name).toBeNull();
+    await expect(
+      api.createExpense({ ...payload, merchant_name: "x".repeat(256) }),
+    ).rejects.toThrow();
   });
 });
 describe("manager decisions and append-only approval history", () => {

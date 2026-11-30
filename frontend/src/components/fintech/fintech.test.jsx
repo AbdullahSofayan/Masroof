@@ -504,3 +504,150 @@ describe("workflow and upload integrations", () => {
     expect(host.textContent).toContain("Submission complete");
   });
 });
+
+describe("receipt OCR on the new expense form", () => {
+  const scanResult = (overrides = {}) => ({
+    merchant_name: "AL TAMIMI MARKETS",
+    invoice_date: "2026-11-28",
+    total_amount: 115,
+    suggested_category: "Food",
+    category_id: 1,
+    category_confidence: "Medium",
+    confidence: { merchant: "Medium", date: "High", total: "Low" },
+    processing_seconds: 11.62,
+    ...overrides,
+  });
+  const image = (name = "receipt.jfif") =>
+    new File(["jpeg"], name, { type: "" });
+  async function openForm() {
+    vi.spyOn(api, "categories").mockResolvedValue(demoCategories);
+    await render(
+      router(
+        <Routes>
+          <Route path="/employee/expenses/new" element={<AddExpensePage />} />
+          <Route path="/employee/expenses" element={<p>Submitted</p>} />
+        </Routes>,
+        "/employee/expenses/new",
+      ),
+    );
+  }
+  async function choose(file) {
+    const input = host.querySelector("#receipt");
+    Object.defineProperty(input, "files", {
+      configurable: true,
+      value: [file],
+    });
+    await act(async () =>
+      input.dispatchEvent(new Event("change", { bubbles: true })),
+    );
+  }
+  const value = (selector) => host.querySelector(selector).value;
+  const hint = (field) =>
+    host.querySelector(`#${field}-scan`)?.dataset.scanHint ?? null;
+
+  it("scans an image once on upload and fills the fields with confidence hints", async () => {
+    const scan = vi.spyOn(api, "scanReceipt").mockResolvedValue(scanResult());
+    await openForm();
+    const file = image();
+    await choose(file);
+    expect(scan).toHaveBeenCalledTimes(1);
+    expect(scan).toHaveBeenCalledWith(file, { enhanced: false });
+    expect(value("#merchant_name")).toBe("AL TAMIMI MARKETS");
+    expect(value("#amount")).toBe("115.00");
+    expect(value("#expense_date")).toBe("2026-11-28");
+    expect(value("#category_id")).toBe("1");
+    expect(hint("amount")).toBe("Low");
+    expect(hint("expense_date")).toBe("High");
+    expect(hint("category_id")).toBe("Medium");
+    const chips = host.querySelector('[aria-label="Scan confidence"]');
+    expect(chips.textContent).toContain("Amount: Low");
+    expect(host.textContent).toContain("Receipt scanned in 11.6 s");
+    // Re-rendering does not scan again.
+    await setInput(host.querySelector("#description"), "Team lunch");
+    expect(scan).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-scans with enhancement and keeps every field the employee edited", async () => {
+    const scan = vi
+      .spyOn(api, "scanReceipt")
+      .mockResolvedValueOnce(scanResult({ merchant_name: null }))
+      .mockResolvedValueOnce(
+        scanResult({
+          merchant_name: "Tamimi",
+          total_amount: 999,
+          invoice_date: null,
+          confidence: { merchant: "High", date: "Not Found", total: "High" },
+        }),
+      );
+    await openForm();
+    const file = image("receipt.webp");
+    await choose(file);
+    expect(value("#merchant_name")).toBe("");
+    expect(hint("merchant_name")).toBe("Not Found");
+    await setInput(host.querySelector("#amount"), "120.00");
+    expect(hint("amount")).toBeNull();
+    await act(async () => button("Re-scan with enhancement").click());
+    expect(scan).toHaveBeenLastCalledWith(file, { enhanced: true });
+    expect(value("#amount")).toBe("120.00");
+    expect(value("#merchant_name")).toBe("Tamimi");
+    // The enhanced pass found no date, so the first suggestion stays.
+    expect(value("#expense_date")).toBe("2026-11-28");
+    expect(host.textContent).toContain("Enhanced scan complete");
+  });
+
+  it("ignores a scan that finishes after its receipt was removed", async () => {
+    let finish;
+    vi.spyOn(api, "scanReceipt").mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await openForm();
+    await choose(image());
+    expect(host.textContent).toContain("Scanning your receipt");
+    await act(async () => button("Remove selected receipt").click());
+    await act(async () => finish(scanResult()));
+    expect(value("#amount")).toBe("");
+    expect(value("#merchant_name")).toBe("");
+  });
+
+  it("keeps manual entry available when scanning fails or the receipt is a PDF", async () => {
+    const scan = vi
+      .spyOn(api, "scanReceipt")
+      .mockRejectedValueOnce(Object.assign(new Error("Down"), { status: 503 }))
+      .mockResolvedValueOnce(scanResult());
+    await openForm();
+    await choose(image("receipt.png"));
+    expect(host.textContent).toContain(
+      "Receipt scanning is unavailable right now.",
+    );
+    expect(host.querySelector("#amount").disabled).toBe(false);
+    await act(async () => button("Try again").click());
+    expect(scan).toHaveBeenCalledTimes(2);
+    expect(value("#amount")).toBe("115.00");
+    await choose(new File(["%PDF"], "r.pdf", { type: "application/pdf" }));
+    expect(scan).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain(
+      "PDF receipts are attached but not scanned",
+    );
+  });
+
+  it("submits the merchant name with the final values", async () => {
+    vi.spyOn(api, "scanReceipt").mockResolvedValue(scanResult());
+    const expense = { ...createDemoData()[0], id: 901 };
+    const create = vi.spyOn(api, "createExpense").mockResolvedValue(expense);
+    vi.spyOn(api, "uploadReceipt").mockResolvedValue(expense);
+    await openForm();
+    await choose(image());
+    await setInput(host.querySelector("#description"), "Team lunch");
+    await act(async () => button("Submit expense").click());
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        merchant_name: "AL TAMIMI MARKETS",
+        amount: "115.00",
+        category_id: 1,
+        expense_date: "2026-11-28",
+      }),
+    );
+  });
+});
