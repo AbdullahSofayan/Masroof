@@ -24,10 +24,11 @@ export function migrateAiAnalysis(expense) {
     return expense;
   const reasons = Array.isArray(analysis.reasons)
     ? analysis.reasons
-    : (analysis.warnings || []).map((text) => ({
+    : // Legacy warnings were English-only; an empty text_ar keeps the box from showing them twice.
+      (analysis.warnings || []).map((text) => ({
         code: "legacy_warning",
         text_en: text,
-        text_ar: text,
+        text_ar: "",
       }));
   return {
     ...expense,
