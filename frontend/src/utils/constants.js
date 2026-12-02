@@ -53,12 +53,38 @@ export const PAGE_SIZE = 6;
 export const API_PAGE_SIZE = 100;
 export const MAX_FILE_SIZE = 5 * 1024 * 1024;
 export const FILE_SIZE_LABEL = "5 MB";
-export const ALLOWED_FILE_TYPES = [
-  "image/jpeg",
-  "image/png",
-  "application/pdf",
-];
-export const FILE_ACCEPT = ".jpg,.jpeg,.png,.pdf";
+export const SCAN_FILE_TYPES = ["image/jpeg", "image/png", "image/webp"];
+export const ALLOWED_FILE_TYPES = [...SCAN_FILE_TYPES, "application/pdf"];
+export const FILE_ACCEPT = ".jpg,.jpeg,.png,.jfif,.webp,.pdf";
+export const MERCHANT_NAME_MAX_LENGTH = 255;
+// OCR can take far longer than a normal request, especially an enhanced rescan.
+export const SCAN_TIMEOUT_MS = 120000;
+export const CONFIDENCE = Object.freeze({
+  HIGH: "High",
+  MEDIUM: "Medium",
+  LOW: "Low",
+  NOT_FOUND: "Not Found",
+});
+const EXTENSION_TYPES = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  jfif: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  pdf: "application/pdf",
+};
+// Browsers report JFIF as image/jpeg, image/pjpeg or nothing, so fall back to the extension.
+export function receiptType(file) {
+  if (ALLOWED_FILE_TYPES.includes(file?.type)) return file.type;
+  if (file?.type === "image/pjpeg") return "image/jpeg";
+  const extension = String(file?.name || "")
+    .split(".")
+    .at(-1)
+    .toLowerCase();
+  return EXTENSION_TYPES[extension] || file?.type || "";
+}
+export const isScannableReceipt = (file) =>
+  SCAN_FILE_TYPES.includes(receiptType(file));
 export const DESCRIPTION_MAX_LENGTH = 2000;
 export const NOTE_MAX_LENGTH = 2000;
 export const STORAGE_KEYS = { TOKEN: "masroof.token", DATA: "masroof.demo.v2" };
@@ -78,8 +104,8 @@ export function homeFor(user) {
 }
 export function validateReceipt(file) {
   if (!file) return "Attach one receipt to submit your expense.";
-  if (!ALLOWED_FILE_TYPES.includes(file.type))
-    return "Choose a JPG, PNG, or PDF receipt.";
+  if (!ALLOWED_FILE_TYPES.includes(receiptType(file)))
+    return "Choose a JPG, PNG, JFIF, WebP, or PDF receipt.";
   if (file.size === 0) return "The receipt is empty. Choose another file.";
   if (file.size > MAX_FILE_SIZE)
     return `The receipt must be ${FILE_SIZE_LABEL} or smaller.`;

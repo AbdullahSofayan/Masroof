@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DECISION,
   MAX_FILE_SIZE,
+  SCAN_TIMEOUT_MS,
   STATUS,
+  isScannableReceipt,
+  receiptType,
   validateReceipt,
 } from "../utils/constants";
 
@@ -248,6 +251,23 @@ describe("expenses, receipts, and decisions", () => {
     expect(
       validateReceipt({ type: "application/pdf", size: MAX_FILE_SIZE }),
     ).toBe("");
+  });
+
+  it("supports JFIF receipts and gives receipt scans the OCR timeout", async () => {
+    const file = new File(["jpeg-bytes"], "receipt.jfif", { type: "" });
+    expect(receiptType(file)).toBe("image/jpeg");
+    expect(isScannableReceipt(file)).toBe(true);
+
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(mockResponse({ total_amount: 12 }));
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    await api.scanReceipt(file, { enhanced: true });
+
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/receipts\/scan$/);
+    expect(fetchMock.mock.calls[0][1].body).toBeInstanceOf(FormData);
+    expect(fetchMock.mock.calls[0][1].body.get("enhanced")).toBe("true");
+    expect(timeout).toHaveBeenCalledWith(SCAN_TIMEOUT_MS);
   });
 
   it("calls /approve and /reject endpoints and enforces note rules", async () => {

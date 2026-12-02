@@ -31,6 +31,12 @@ export default function ExpenseDetails({ expense }) {
           <dt className="metadata-label">Expense date</dt>
           <dd className="tabular-nums">{formatDate(expense.expense_date)}</dd>
         </div>
+        {expense.merchant_name && (
+          <div className="col-span-2">
+            <dt className="metadata-label">Merchant</dt>
+            <dd dir="auto">{expense.merchant_name}</dd>
+          </div>
+        )}
         <div className="col-span-2 border-t border-slate-100 pt-4">
           <dt className="metadata-label">Description</dt>
           <dd className="whitespace-pre-wrap break-words leading-7" dir="auto">

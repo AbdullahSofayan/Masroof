@@ -34,8 +34,11 @@ export default function ExpenseReviewPage() {
     decisionResult?.id === Number(id) ? decisionResult : detail.data;
   const pending = expense.status === STATUS.PENDING;
   const own = expense.requester.id === user.id;
-  const canDecide =
-    pending && !own && expense.department.id === user.department_id;
+  const sameDepartment = expense.department.id === user.department_id;
+  const canDecide = pending && !own && sameDepartment;
+  // Risk details are for the department manager only (the API also omits them for everyone else).
+  const showRisk =
+    user.role === "manager" && sameDepartment && !!expense.ai_analysis;
 
   async function decide(decision) {
     if (decision === DECISION.APPROVE && !expense?.attachment_url) return;
@@ -76,9 +79,7 @@ export default function ExpenseReviewPage() {
           <ReceiptViewer expense={expense} />
         </div>
         <div className="space-y-6">
-          {expense.ai_analysis && (
-            <RiskAlertBox analysis={expense.ai_analysis} />
-          )}
+          {showRisk && <RiskAlertBox analysis={expense.ai_analysis} />}
           <section
             className="card bento-panel"
             aria-labelledby="decision-heading"

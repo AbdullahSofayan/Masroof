@@ -4,6 +4,7 @@ import {
   DECISIONS_REQUIRING_NOTE,
   DESCRIPTION_MAX_LENGTH,
   NOTE_MAX_LENGTH,
+  SCAN_TIMEOUT_MS,
   SESSION_EXPIRED_EVENT,
   STORAGE_KEYS,
   validateReceipt,
@@ -44,7 +45,7 @@ function expireSession() {
 
 export async function request(
   path,
-  { method = "GET", body, raw = false } = {},
+  { method = "GET", body, raw = false, timeout = 20000 } = {},
 ) {
   const headers = new Headers();
   if (token) headers.set("Authorization", `Bearer ${token}`);
@@ -63,7 +64,7 @@ export async function request(
           : body !== undefined
             ? JSON.stringify(body)
             : undefined,
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(timeout),
     });
   } catch (error) {
     throw new ApiError(
@@ -89,7 +90,6 @@ export async function request(
   if (response.status === 204) return null;
   return response.json();
 }
-
 const ROLE_ALIASES = Object.freeze({ finance_admin: "finance" });
 
 export function normalizeProfile(profile) {
@@ -308,7 +308,11 @@ export const api = {
     const body = new FormData();
     body.append("file", file);
     body.append("enhanced", String(Boolean(enhanced)));
-    return request("/receipts/scan", { method: "POST", body });
+    return request("/receipts/scan", {
+      method: "POST",
+      body,
+      timeout: SCAN_TIMEOUT_MS,
+    });
   },
 
   async receipt(expense) {
