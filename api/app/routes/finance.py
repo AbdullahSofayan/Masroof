@@ -31,9 +31,17 @@ from app.schemas.finance import (
     ExpenseLimitCreate,
     ExpenseLimitRead,
     ExpenseLimitUpdate,
+    FinanceSummary,
     ForecastRead,
 )
-from app.services.finance_service import budget_usage, completed_weeks, week_start, weekly_totals
+from app.services.finance_service import (
+    budget_usage,
+    completed_weeks,
+    last_months,
+    month_range,
+    week_start,
+    weekly_totals,
+)
 from app.services.forecast_model import MODEL_NAME, ForecastUnavailable, get_predictor
 
 router = APIRouter(tags=["Finance"])
@@ -409,8 +417,6 @@ def all_departments_forecast(db: Session = Depends(get_db), _: User = Depends(_f
 # ---------- Finance dashboard: company overview totals ----------
 # The Overview page used to add these up in the browser from the first page of /expenses (100 rows),
 # so with the full seed (~106k expenses) its totals were wrong. The database does the sums here instead.
-from app.schemas.finance import FinanceSummary  # noqa: E402
-from app.services.finance_service import last_months, month_range  # noqa: E402
 
 TOP_EMPLOYEES = 5
 SUMMARY_MONTHS = 6
