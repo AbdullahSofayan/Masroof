@@ -31,9 +31,17 @@ from app.schemas.finance import (
     ExpenseLimitCreate,
     ExpenseLimitRead,
     ExpenseLimitUpdate,
+    FinanceSummary,
     ForecastRead,
 )
-from app.services.finance_service import budget_usage, completed_weeks, week_start, weekly_totals
+from app.services.finance_service import (
+    budget_usage,
+    completed_weeks,
+    last_months,
+    month_range,
+    week_start,
+    weekly_totals,
+)
 from app.services.forecast_model import MODEL_NAME, ForecastUnavailable, get_predictor
 
 router = APIRouter(tags=["Finance"])
@@ -404,4 +412,104 @@ def all_departments_forecast(db: Session = Depends(get_db), _: User = Depends(_f
         "departments": departments,
         "company_weeks": [{"week_start": start, "predicted": total} for start, total in zip(upcoming, company)],
         "skipped": skipped,
+    }
+
+# ---------- Finance dashboard: company overview totals ----------
+# The Overview page used to add these up in the browser from the first page of /expenses (100 rows),
+# so with the full seed (~106k expenses) its totals were wrong. The database does the sums here instead.
+
+TOP_EMPLOYEES = 5
+SUMMARY_MONTHS = 6
+
+
+def status_totals(db: Session, *filters) -> dict:
+    """Count and amount per status (approved / pending / rejected) for the expenses matching filters."""
+    rows = db.execute(
+        select(Expense.status, func.count(Expense.id), func.coalesce(func.sum(Expense.amount), 0))
+        .where(*filters)
+        .group_by(Expense.status)
+    ).all()
+    totals = {state: {"count": 0, "total": Decimal("0")} for state in ("approved", "pending", "rejected")}
+    for state, count, total in rows:
+        key = getattr(state, "value", state).lower()
+        if key in totals:
+            totals[key] = {"count": count, "total": Decimal(total)}
+    return totals
+
+
+@router.get("/dashboard/finance/summary", response_model=FinanceSummary)
+def finance_summary(
+    year: int | None = Query(None, ge=2000, le=2100),
+    month: int | None = Query(None, ge=1, le=12),
+    db: Session = Depends(get_db),
+    _: User = Depends(_finance),
+):
+    """Company totals for the finance Overview, for one month (this month by default)."""
+    today = date.today()
+    year = year or today.year
+    month = month or today.month
+    month_start, month_end = month_range(year, month)
+    in_month = (Expense.expense_date >= month_start, Expense.expense_date < month_end)
+    approved = Expense.status == ExpenseStatus.APPROVED
+
+    this_month = status_totals(db, *in_month)
+    total_budget = db.scalar(
+        select(func.coalesce(func.sum(Budget.amount), 0)).where(Budget.year == year, Budget.month == month)
+    )
+
+    by_department = db.execute(
+        select(Department.id, Department.name, func.sum(Expense.amount).label("total"))
+        .join(Expense, Expense.department_id == Department.id)
+        .where(approved)
+        .group_by(Department.id, Department.name)
+        .order_by(func.sum(Expense.amount).desc())
+    ).all()
+
+    by_category = db.execute(
+        select(Category.id, Category.name, func.sum(Expense.amount).label("total"))
+        .join(Expense, Expense.category_id == Category.id)
+        .where(approved, *in_month)
+        .group_by(Category.id, Category.name)
+        .order_by(func.sum(Expense.amount).desc())
+    ).all()
+
+    months = last_months(year, month, SUMMARY_MONTHS)
+    first_month = month_range(*months[0])[0]
+    month_year = extract("year", Expense.expense_date)
+    month_number = extract("month", Expense.expense_date)
+    monthly_rows = db.execute(
+        select(month_year, month_number, func.sum(Expense.amount))
+        .where(approved, Expense.expense_date >= first_month, Expense.expense_date < month_end)
+        .group_by(month_year, month_number)
+    ).all()
+    monthly_totals = {(int(y), int(m)): Decimal(total) for y, m, total in monthly_rows}
+
+    top_employees = db.execute(
+        select(User.id, User.full_name, func.sum(Expense.amount).label("total"))
+        .join(Expense, Expense.requester_id == User.id)
+        .where(approved)
+        .group_by(User.id, User.full_name)
+        .order_by(func.sum(Expense.amount).desc())
+        .limit(TOP_EMPLOYEES)
+    ).all()
+
+    return {
+        "year": year,
+        "month": month,
+        "all_time": status_totals(db),
+        "this_month": this_month,
+        "total_budget": Decimal(total_budget),
+        "spent_this_month": this_month["approved"]["total"],
+        "by_department": [
+            {"department_id": row.id, "department_name": row.name, "total": Decimal(row.total)} for row in by_department
+        ],
+        "by_category": [
+            {"category_id": row.id, "category_name": row.name, "total": Decimal(row.total)} for row in by_category
+        ],
+        "monthly": [
+            {"year": y, "month": m, "total": monthly_totals.get((y, m), Decimal("0"))} for y, m in months
+        ],
+        "top_employees": [
+            {"user_id": row.id, "full_name": row.full_name, "total": Decimal(row.total)} for row in top_employees
+        ],
     }

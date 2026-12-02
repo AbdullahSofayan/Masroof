@@ -147,3 +147,51 @@ class AllForecastRead(BaseModel):
     departments: list[DepartmentForecast] = Field(description="Highest predicted total first.")
     company_weeks: list[WeekPredicted] = Field(description="All departments added up, week by week.")
     skipped: list[SkippedDepartment] = Field(description="Departments that could not be forecast, and why.")
+
+# ---------- Finance overview: totals computed on the server ----------
+class StatusTotal(BaseModel):
+    count: int
+    total: Decimal = Field(description="Sum of amounts in SAR.")
+
+
+class StatusTotals(BaseModel):
+    approved: StatusTotal
+    pending: StatusTotal
+    rejected: StatusTotal
+
+
+class DepartmentSpend(BaseModel):
+    department_id: int
+    department_name: str
+    total: Decimal = Field(description="Approved spending in SAR.")
+
+
+class CategorySpend(BaseModel):
+    category_id: int
+    category_name: str
+    total: Decimal = Field(description="Approved spending in SAR.")
+
+
+class MonthSpend(BaseModel):
+    year: int
+    month: int
+    total: Decimal = Field(description="Approved spending in SAR. 0 when nothing was approved that month.")
+
+
+class EmployeeSpend(BaseModel):
+    user_id: int
+    full_name: str
+    total: Decimal = Field(description="Approved spending in SAR.")
+
+
+class FinanceSummary(BaseModel):
+    year: int
+    month: int
+    all_time: StatusTotals = Field(description="Every expense, by status.")
+    this_month: StatusTotals = Field(description="Expenses dated in the chosen month, by status.")
+    total_budget: Decimal = Field(description="All department budgets for the chosen month added up.")
+    spent_this_month: Decimal = Field(description="Approved spending in the chosen month.")
+    by_department: list[DepartmentSpend] = Field(description="Approved, all time. Highest first.")
+    by_category: list[CategorySpend] = Field(description="Approved in the chosen month. Highest first.")
+    monthly: list[MonthSpend] = Field(description="Approved spending for the 6 months ending at the chosen month, oldest first.")
+    top_employees: list[EmployeeSpend] = Field(description="Top 5 by approved spending, all time.")
