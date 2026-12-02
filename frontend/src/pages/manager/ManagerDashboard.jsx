@@ -19,7 +19,7 @@ import {
 import AnimatedContent from "../../components/reactbits/AnimatedContent";
 import { useReducedMotion } from "../../components/reactbits/motionSafety";
 import { useAuth } from "../../context/AuthContext";
-import { api, USE_MOCK } from "../../services/api";
+import { api } from "../../services/api";
 import { PAGE_SIZE, STATUS } from "../../utils/constants";
 import { useAsync } from "../../utils/useAsync";
 
@@ -122,9 +122,9 @@ export default function ManagerDashboard() {
             <div className="dashboard-budget mt-5 border-t border-zinc-100 pt-4">
               <BudgetProgressBar
                 spent={approved}
-                budget={USE_MOCK ? DEMO_DEPARTMENT_ALLOCATION : null}
+                budget={null}
                 label={
-                  USE_MOCK ? "Demo department allocation" : "Department budget"
+                  "Department budget"
                 }
               />
               <p className="mt-2 text-[10px] text-zinc-400">

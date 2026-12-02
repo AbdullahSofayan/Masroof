@@ -192,6 +192,17 @@ export default function AddExpensePage() {
     [...ids, scanLevel(field) && `${field}-scan`].filter(Boolean).join(" ") ||
     undefined;
 
+  function clearScanSuggestions() {
+    setForm((previous) => {
+      const next = { ...previous };
+      for (const { field } of SCAN_FIELDS) {
+        if (editedFields.current.has(field)) continue;
+        next[field] = field === "expense_date" ? today() : "";
+      }
+      return next;
+    });
+  }
+
   async function runScan(receipt, { enhanced = false } = {}) {
     const token = ++scanToken.current;
     setScan({ status: "scanning", enhanced });
@@ -222,6 +233,7 @@ export default function AddExpensePage() {
     scanToken.current += 1;
     setScan(IDLE_SCAN);
     setFile(null);
+    clearScanSuggestions();
   }
   const amountError = fieldError?.field === "amount" ? fieldError.message : "";
   const descriptionError =
@@ -250,6 +262,7 @@ export default function AddExpensePage() {
         document.getElementById("receipt").value = "";
       return;
     }
+    clearScanSuggestions();
     setFile(chosen);
     setReceiptGeneration((value) => value + 1);
     if (isScannableReceipt(chosen)) runScan(chosen);

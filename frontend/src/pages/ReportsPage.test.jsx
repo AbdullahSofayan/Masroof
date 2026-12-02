@@ -18,7 +18,7 @@ vi.mock("../context/AuthContext", () => ({ useAuth: () => auth }));
 vi.mock("../services/api", async (importOriginal) => ({
   ...(await importOriginal()),
   request: vi.fn(),
-  get USE_MOCK() {
+  get false() {
     return auth.mockMode;
   },
 }));

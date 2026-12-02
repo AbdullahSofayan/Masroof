@@ -10,13 +10,16 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@testing-library/react": "^16.3.3",
     "gsap": "3.15.1",
     "lucide-react": "1.74.0",
     "motion": "14.14.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "react-markdown": "^10.1.0",
     "react-router-dom": "7.18.5",
-    "recharts": "^3.11.0"
+    "recharts": "^3.11.0",
+    "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.5",

@@ -2,7 +2,7 @@ import { Check, LogOut, Settings2, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { PageHeading } from "../components/UI";
 import { useAuth } from "../context/AuthContext";
-import { USE_MOCK } from "../services/api";
+;
 import { recordName } from "../utils/expenseFields";
 import { initials, userDisplayName } from "../utils/formatters";
 import {
@@ -146,7 +146,7 @@ export default function ProfilePage() {
             </div>
           </dl>
           <span className="status-badge mt-5 border-zinc-200 bg-zinc-50 text-zinc-700">
-            {USE_MOCK ? "Mock Data Mode" : "Live Backend Connected"}
+            {"Live Backend Connected"}
           </span>
         </section>
 
