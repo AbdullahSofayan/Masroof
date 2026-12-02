@@ -7,8 +7,12 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import ReceiptScanStatus, {
+  SCAN_FIELDS,
+  ScanHint,
+} from "../../components/ReceiptScanStatus";
 import { BackLink, ErrorBox, PageHeading, Spinner } from "../../components/UI";
 import ApprovalProgressBar from "../../components/fintech/ApprovalProgressBar";
 import ReceiptScanPreview from "../../components/fintech/ReceiptScanPreview";
@@ -16,11 +20,14 @@ import { useAuth } from "../../context/AuthContext";
 import { useNotice } from "../../context/NoticeContext";
 import { api } from "../../services/api";
 import {
+  CONFIDENCE,
   CURRENCY,
   DESCRIPTION_MAX_LENGTH,
   EDITABLE_STATUSES,
   FILE_ACCEPT,
   FILE_SIZE_LABEL,
+  MERCHANT_NAME_MAX_LENGTH,
+  isScannableReceipt,
   validateReceipt,
 } from "../../utils/constants";
 import { today } from "../../utils/formatters";
@@ -34,6 +41,61 @@ function FieldError({ id, message }) {
       </p>
     )
   );
+}
+
+const IDLE_SCAN = { status: "idle" };
+const RETRYABLE_STATUSES = [0, 429, 500, 502, 503, 504];
+
+function scanError(err) {
+  const status = err.status ?? 0;
+  if (status === 429)
+    return {
+      message: "The receipt scanner is busy.",
+      retryable: true,
+      rescannable: false,
+    };
+  if (RETRYABLE_STATUSES.includes(status))
+    return {
+      message: "Receipt scanning is unavailable right now.",
+      retryable: true,
+      rescannable: false,
+    };
+  // 413/415/422 and permission errors: show the API message. An unreadable image (422) may
+  // still succeed with the enhanced pass; a rejected file needs replacing instead.
+  return {
+    message: err.message,
+    retryable: false,
+    rescannable: status === 422,
+  };
+}
+
+// Map a POST /receipts/scan response onto form values and per-field confidence levels.
+function scanSuggestions(result, categories) {
+  const categoryId = categories.some(
+    (category) => category.id === result.category_id,
+  )
+    ? String(result.category_id)
+    : null;
+  const values = {
+    merchant_name: result.merchant_name?.trim() || null,
+    amount:
+      Number.isFinite(result.total_amount) && result.total_amount > 0
+        ? result.total_amount.toFixed(2)
+        : null,
+    expense_date: result.invoice_date || null,
+    category_id: categoryId,
+  };
+  const reported = {
+    ...result.confidence,
+    category: result.category_confidence,
+  };
+  const levels = {};
+  for (const { field, confidence } of SCAN_FIELDS)
+    levels[field] =
+      values[field] === null
+        ? CONFIDENCE.NOT_FOUND
+        : reported[confidence] || CONFIDENCE.LOW;
+  return { values, levels };
 }
 
 export default function AddExpensePage() {
@@ -52,6 +114,7 @@ export default function AddExpensePage() {
     amount: "",
     category_id: "",
     expense_date: today(),
+    merchant_name: "",
     description: "",
   });
   const [file, setFile] = useState(null);
@@ -61,23 +124,35 @@ export default function AddExpensePage() {
   const [savedId, setSavedId] = useState(null);
   const [dragging, setDragging] = useState(false);
   const [receiptGeneration, setReceiptGeneration] = useState(0);
+  const [scan, setScan] = useState(IDLE_SCAN);
+  // Fields the employee typed into (or that hold saved values); scans never overwrite them.
+  const editedFields = useRef(new Set());
+  // Bumped whenever the receipt changes so a late response for an old receipt is ignored.
+  const scanToken = useRef(0);
+  useEffect(() => () => void (scanToken.current += 1), []);
   useEffect(() => {
     const expense = initial.data?.expense;
-    setForm(
-      expense
-        ? {
-            amount: expense.amount,
-            category_id: String(expense.category.id),
-            expense_date: expense.expense_date,
-            description: expense.description,
-          }
-        : {
-            amount: "",
-            category_id: "",
-            expense_date: today(),
-            description: "",
-          },
+    const next = expense
+      ? {
+          amount: expense.amount,
+          category_id: String(expense.category.id),
+          expense_date: expense.expense_date,
+          merchant_name: expense.merchant_name ?? "",
+          description: expense.description,
+        }
+      : {
+          amount: "",
+          category_id: "",
+          expense_date: today(),
+          merchant_name: "",
+          description: "",
+        };
+    setForm(next);
+    editedFields.current = new Set(
+      expense ? Object.keys(next).filter((field) => next[field] !== "") : [],
     );
+    scanToken.current += 1;
+    setScan(IDLE_SCAN);
     setFile(null);
     setError("");
     setFieldError(null);
@@ -100,9 +175,54 @@ export default function AddExpensePage() {
     );
   const setField = (event) => {
     const { name, value } = event.target;
+    editedFields.current.add(name);
     setForm((previous) => ({ ...previous, [name]: value }));
     if (fieldError?.field === name) setFieldError(null);
   };
+  // Show a field's scan hint only while it still holds what the scan put there.
+  const scanLevel = (field) => {
+    if (scan.status !== "done") return null;
+    const suggested = scan.values[field];
+    const current = form[field];
+    return (suggested === null ? current === "" : current === suggested)
+      ? scan.levels[field]
+      : null;
+  };
+  const hintIds = (field, ...ids) =>
+    [...ids, scanLevel(field) && `${field}-scan`].filter(Boolean).join(" ") ||
+    undefined;
+
+  async function runScan(receipt, { enhanced = false } = {}) {
+    const token = ++scanToken.current;
+    setScan({ status: "scanning", enhanced });
+    try {
+      const result = await api.scanReceipt(receipt, { enhanced });
+      if (token !== scanToken.current) return;
+      const { values, levels } = scanSuggestions(
+        result,
+        initial.data.categories,
+      );
+      setForm((previous) => {
+        const next = { ...previous };
+        for (const { field } of SCAN_FIELDS) {
+          if (editedFields.current.has(field)) continue;
+          // An enhanced rescan keeps an earlier suggestion it could not improve on.
+          if (values[field] !== null) next[field] = values[field];
+          else if (!enhanced) next[field] = "";
+        }
+        return next;
+      });
+      setScan({ status: "done", enhanced, result, levels, values });
+    } catch (err) {
+      if (token !== scanToken.current) return;
+      setScan({ status: "error", enhanced, error: scanError(err) });
+    }
+  }
+  function clearReceipt() {
+    scanToken.current += 1;
+    setScan(IDLE_SCAN);
+    setFile(null);
+  }
   const amountError = fieldError?.field === "amount" ? fieldError.message : "";
   const descriptionError =
     fieldError?.field === "description" ? fieldError.message : "";
@@ -118,20 +238,25 @@ export default function AddExpensePage() {
     if (busy) return;
     if (receiptError) setFieldError(null);
     if (!chosen) {
-      setFile(null);
+      clearReceipt();
       return;
     }
     setError("");
     const validation = validateReceipt(chosen);
     if (validation) {
       showFieldError("receipt", validation);
-      setFile(null);
+      clearReceipt();
       if (document.getElementById("receipt"))
         document.getElementById("receipt").value = "";
       return;
     }
     setFile(chosen);
     setReceiptGeneration((value) => value + 1);
+    if (isScannableReceipt(chosen)) runScan(chosen);
+    else {
+      scanToken.current += 1;
+      setScan({ status: "unsupported" });
+    }
   }
   function dropReceipt(event) {
     event.preventDefault();
@@ -175,6 +300,7 @@ export default function AddExpensePage() {
         amount: Number(form.amount).toFixed(2),
         category_id: Number(form.category_id),
         description: form.description.trim(),
+        merchant_name: form.merchant_name.trim() || null,
       };
       const result = currentId
         ? await api.updateExpense(currentId, payload)
@@ -228,107 +354,12 @@ export default function AddExpensePage() {
               </span>
               <div>
                 <h2 className="bento-title">Expense details</h2>
-                <p className="caption mt-1">All fields are required.</p>
+                <p className="caption mt-1">
+                  Merchant name is optional. All other fields are required.
+                </p>
               </div>
             </div>
             <ErrorBox id="expense-submit-error" message={error} />
-            <div className="grid gap-5 sm:grid-cols-2">
-              <div className="min-w-0">
-                <label htmlFor="amount" className="field-label">
-                  Amount ({CURRENCY})
-                </label>
-                <div className="relative">
-                  <input
-                    id="amount"
-                    name="amount"
-                    className="input pr-14 tabular-nums"
-                    dir="auto"
-                    type="number"
-                    min="0.01"
-                    step="0.01"
-                    inputMode="decimal"
-                    aria-invalid={amountError ? true : undefined}
-                    aria-describedby={amountError ? "amount-error" : undefined}
-                    placeholder="0.00"
-                    value={form.amount}
-                    onChange={setField}
-                    required
-                  />
-                  <span
-                    className="caption pointer-events-none absolute top-1/2 right-3 -translate-y-1/2"
-                    aria-hidden="true"
-                  >
-                    {CURRENCY}
-                  </span>
-                </div>
-                <FieldError id="amount-error" message={amountError} />
-              </div>
-              <div className="min-w-0">
-                <label htmlFor="expense_date" className="field-label">
-                  Expense date
-                </label>
-                <input
-                  id="expense_date"
-                  name="expense_date"
-                  className="input tabular-nums"
-                  dir="auto"
-                  type="date"
-                  max={today()}
-                  value={form.expense_date}
-                  onChange={setField}
-                  required
-                />
-              </div>
-            </div>
-            <div>
-              <label htmlFor="category_id" className="field-label">
-                Category
-              </label>
-              <select
-                id="category_id"
-                name="category_id"
-                className="input"
-                dir="auto"
-                value={form.category_id}
-                onChange={setField}
-                required
-              >
-                <option value="" disabled>
-                  Select an expense category
-                </option>
-                {initial.data.categories.map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {category.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="description" className="field-label">
-                Description
-              </label>
-              <textarea
-                id="description"
-                name="description"
-                className="input min-h-28 resize-y leading-relaxed"
-                dir="auto"
-                aria-invalid={descriptionError ? true : undefined}
-                aria-describedby={
-                  descriptionError
-                    ? "description-error description-count"
-                    : "description-count"
-                }
-                placeholder="What was this expense for? Add a little context for your manager."
-                maxLength={DESCRIPTION_MAX_LENGTH}
-                value={form.description}
-                onChange={setField}
-                required
-              />
-              <FieldError id="description-error" message={descriptionError} />
-              <p id="description-count" className="caption mt-2 text-right">
-                {form.description.length} / {DESCRIPTION_MAX_LENGTH}
-              </p>
-            </div>
             <div>
               <label htmlFor="receipt" className="field-label">
                 Receipt attachment
@@ -352,7 +383,8 @@ export default function AddExpensePage() {
                   Choose a clear copy of your receipt
                 </p>
                 <p id="receipt-help" className="caption mt-2">
-                  One JPG, PNG, or PDF · Up to {FILE_SIZE_LABEL}
+                  One JPG, PNG, JFIF, WebP, or PDF · Up to {FILE_SIZE_LABEL}.
+                  Images are scanned to fill in the details.
                 </p>
                 <input
                   id="receipt"
@@ -383,7 +415,7 @@ export default function AddExpensePage() {
                     type="button"
                     aria-label="Remove selected receipt"
                     onClick={() => {
-                      setFile(null);
+                      clearReceipt();
                       document.getElementById("receipt").value = "";
                     }}
                   >
@@ -398,6 +430,148 @@ export default function AddExpensePage() {
                   </p>
                 )
               )}
+              {file && (
+                <ReceiptScanStatus
+                  scan={scan}
+                  onRetry={() => runScan(file, { enhanced: scan.enhanced })}
+                  onEnhance={() => runScan(file, { enhanced: true })}
+                />
+              )}
+            </div>
+            <div className="grid gap-5 sm:grid-cols-2">
+              <div className="min-w-0">
+                <label htmlFor="merchant_name" className="field-label">
+                  Merchant name{" "}
+                  <span className="font-normal text-slate-400">(optional)</span>
+                </label>
+                <input
+                  id="merchant_name"
+                  name="merchant_name"
+                  className="input"
+                  dir="auto"
+                  autoComplete="off"
+                  maxLength={MERCHANT_NAME_MAX_LENGTH}
+                  aria-describedby={hintIds("merchant_name")}
+                  placeholder="Where was this purchased?"
+                  value={form.merchant_name}
+                  onChange={setField}
+                />
+                <ScanHint
+                  id="merchant_name-scan"
+                  level={scanLevel("merchant_name")}
+                />
+              </div>
+              <div className="min-w-0">
+                <label htmlFor="category_id" className="field-label">
+                  Category
+                </label>
+                <select
+                  id="category_id"
+                  name="category_id"
+                  className="input"
+                  dir="auto"
+                  aria-describedby={hintIds("category_id")}
+                  value={form.category_id}
+                  onChange={setField}
+                  required
+                >
+                  <option value="" disabled>
+                    Select an expense category
+                  </option>
+                  {initial.data.categories.map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {category.name}
+                    </option>
+                  ))}
+                </select>
+                <ScanHint
+                  id="category_id-scan"
+                  level={scanLevel("category_id")}
+                />
+              </div>
+            </div>
+            <div className="grid gap-5 sm:grid-cols-2">
+              <div className="min-w-0">
+                <label htmlFor="amount" className="field-label">
+                  Amount ({CURRENCY})
+                </label>
+                <div className="relative">
+                  <input
+                    id="amount"
+                    name="amount"
+                    className="input pr-14 tabular-nums"
+                    dir="auto"
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    inputMode="decimal"
+                    aria-invalid={amountError ? true : undefined}
+                    aria-describedby={hintIds(
+                      "amount",
+                      amountError && "amount-error",
+                    )}
+                    placeholder="0.00"
+                    value={form.amount}
+                    onChange={setField}
+                    required
+                  />
+                  <span
+                    className="caption pointer-events-none absolute top-1/2 right-3 -translate-y-1/2"
+                    aria-hidden="true"
+                  >
+                    {CURRENCY}
+                  </span>
+                </div>
+                <FieldError id="amount-error" message={amountError} />
+                <ScanHint id="amount-scan" level={scanLevel("amount")} />
+              </div>
+              <div className="min-w-0">
+                <label htmlFor="expense_date" className="field-label">
+                  Expense date
+                </label>
+                <input
+                  id="expense_date"
+                  name="expense_date"
+                  className="input tabular-nums"
+                  dir="auto"
+                  type="date"
+                  max={today()}
+                  aria-describedby={hintIds("expense_date")}
+                  value={form.expense_date}
+                  onChange={setField}
+                  required
+                />
+                <ScanHint
+                  id="expense_date-scan"
+                  level={scanLevel("expense_date")}
+                />
+              </div>
+            </div>
+            <div>
+              <label htmlFor="description" className="field-label">
+                Description
+              </label>
+              <textarea
+                id="description"
+                name="description"
+                className="input min-h-28 resize-y leading-relaxed"
+                dir="auto"
+                aria-invalid={descriptionError ? true : undefined}
+                aria-describedby={
+                  descriptionError
+                    ? "description-error description-count"
+                    : "description-count"
+                }
+                placeholder="What was this expense for? Add a little context for your manager."
+                maxLength={DESCRIPTION_MAX_LENGTH}
+                value={form.description}
+                onChange={setField}
+                required
+              />
+              <FieldError id="description-error" message={descriptionError} />
+              <p id="description-count" className="caption mt-2 text-right">
+                {form.description.length} / {DESCRIPTION_MAX_LENGTH}
+              </p>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-100 pt-5">
               <Link
@@ -428,8 +602,8 @@ export default function AddExpensePage() {
           <h2 className="font-semibold">A smooth path to approval</h2>
           <ol className="mt-5 space-y-5">
             {[
-              "Add the amount and business purpose.",
-              "Attach one readable receipt.",
+              "Attach one readable receipt. Images fill in the details.",
+              "Check the details and add the business purpose.",
               "Your manager reviews the request.",
             ].map((text, index) => (
               <li

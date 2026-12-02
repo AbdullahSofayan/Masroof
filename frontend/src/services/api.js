@@ -6,12 +6,18 @@ import {
   DESCRIPTION_MAX_LENGTH,
   EDITABLE_STATUSES,
   MOCK_DELAY,
+  CONFIDENCE,
+  MAX_FILE_SIZE,
+  MERCHANT_NAME_MAX_LENGTH,
   NOTE_MAX_LENGTH,
   PERMISSIONS,
+  SCAN_TIMEOUT_MS,
   SESSION_EXPIRED_EVENT,
   STATUS,
   STORAGE_KEYS,
   hasPermission,
+  isScannableReceipt,
+  receiptType,
   validateReceipt,
 } from "../utils/constants";
 import { today } from "../utils/formatters";
@@ -54,7 +60,7 @@ function expireSession() {
 }
 export async function request(
   path,
-  { method = "GET", body, raw = false } = {},
+  { method = "GET", body, raw = false, timeout = 20000 } = {},
 ) {
   const headers = new Headers();
   if (token) headers.set("Authorization", `Bearer ${token}`);
@@ -71,7 +77,7 @@ export async function request(
           : body
             ? JSON.stringify(body)
             : undefined,
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(timeout),
     });
   } catch (error) {
     throw new ApiError(
@@ -189,6 +195,13 @@ function validateExpense(payload) {
     payload.description.trim().length > DESCRIPTION_MAX_LENGTH
   )
     throw new ApiError("Enter a description within the character limit.");
+  if (
+    payload.merchant_name != null &&
+    (typeof payload.merchant_name !== "string" ||
+      !payload.merchant_name.trim() ||
+      payload.merchant_name.trim().length > MERCHANT_NAME_MAX_LENGTH)
+  )
+    throw new ApiError("Enter a merchant name within the character limit.");
   const date = new Date(`${payload.expense_date}T00:00:00Z`);
   if (
     Number.isNaN(date.getTime()) ||
@@ -379,6 +392,7 @@ export const api = {
       amount: Number(payload.amount).toFixed(2),
       currency: CURRENCY,
       description: payload.description.trim(),
+      merchant_name: payload.merchant_name?.trim() || null,
       expense_date: payload.expense_date,
       status: STATUS.PENDING,
       attachment_url: null,
@@ -402,6 +416,8 @@ export const api = {
     Object.assign(expense, {
       amount: Number(merged.amount).toFixed(2),
       description: merged.description.trim(),
+      // Like the API: omitted keeps the merchant, null clears it.
+      merchant_name: merged.merchant_name?.trim() || null,
       expense_date: merged.expense_date,
       category: {
         ...demoCategories.find(
@@ -437,13 +453,60 @@ export const api = {
     const data = readData();
     const expense = findExpense(data, id);
     assertEditable(actor(), expense);
-    await receiptStore("readwrite", (store) => store.put(file, Number(id)));
+    const type = receiptType(file);
+    // Store JFIF and other untyped uploads with their real type so the viewer can open them.
+    const stored =
+      file.type === type ? file : new File([file], file.name, { type });
+    await receiptStore("readwrite", (store) => store.put(stored, Number(id)));
     expense.attachment_url = "stored-receipt";
     expense.attachment_name = file.name;
-    expense.attachment_type = file.type;
+    expense.attachment_type = type;
     expense.ai_analysis = null;
     writeData(data);
     return structuredClone(expense);
+  },
+  /**
+   * Suggests expense fields from a receipt image (POST /receipts/scan).
+   * Pass enhanced: true for the slower second-pass rescan.
+   */
+  async scanReceipt(file, { enhanced = false } = {}) {
+    if (!USE_MOCK) {
+      const body = new FormData();
+      body.append("file", file);
+      if (enhanced) body.append("enhanced", "true");
+      return request("/receipts/scan", {
+        method: "POST",
+        body,
+        timeout: SCAN_TIMEOUT_MS,
+      });
+    }
+    await sleep();
+    const user = actor();
+    if (user.role !== "employee")
+      throw new ApiError("Only employees can scan receipts.", 403);
+    if (!isScannableReceipt(file))
+      throw new ApiError("Scan a JPG, JPEG, PNG, JFIF, or WebP receipt.", 415);
+    if (!file.size) throw new ApiError("The receipt is empty.", 422);
+    if (file.size > MAX_FILE_SIZE)
+      throw new ApiError("The receipt must be 5 MB or smaller.", 413);
+    // Demo mode has no OCR model: return a fixed sample so the form flow can be tried.
+    // The enhanced pass reports higher confidence, like a second pass over a better crop.
+    const level = enhanced ? CONFIDENCE.HIGH : CONFIDENCE.MEDIUM;
+    const category = demoCategories.find((entry) => entry.name === "Food");
+    return {
+      merchant_name: "Masroof Demo Market",
+      invoice_date: today(),
+      total_amount: 115,
+      suggested_category: category.name,
+      category_id: category.id,
+      category_confidence: level,
+      confidence: {
+        merchant: level,
+        date: CONFIDENCE.HIGH,
+        total: enhanced ? CONFIDENCE.HIGH : CONFIDENCE.LOW,
+      },
+      processing_seconds: enhanced ? 2.4 : 1.2,
+    };
   },
   async receipt(expense) {
     if (USE_MOCK) {
