@@ -103,4 +103,31 @@ describe("NotificationBell", () => {
       fireEvent.click(buttons[0]);
     }
   });
+
+  it("loads only the newest page of company expenses for finance admins", async () => {
+    const role = defaultUser.role;
+    defaultUser.role = "finance_admin";
+    try {
+      const list = vi.spyOn(api, "listExpenses").mockResolvedValue({
+        items: sampleExpenses,
+        total: 110000,
+        page: 1,
+        size: 100,
+      });
+      const all = vi.spyOn(api, "allExpenses").mockResolvedValue([]);
+
+      render(
+        <MemoryRouter>
+          <NotificationBell />
+        </MemoryRouter>,
+      );
+
+      await vi.waitFor(() => expect(list).toHaveBeenCalled());
+      expect(list).toHaveBeenCalledWith(expect.objectContaining({ page: 1 }));
+      expect(list).toHaveBeenCalledTimes(1);
+      expect(all).not.toHaveBeenCalled();
+    } finally {
+      defaultUser.role = role;
+    }
+  });
 });

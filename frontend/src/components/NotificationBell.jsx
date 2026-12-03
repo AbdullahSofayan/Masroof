@@ -143,7 +143,8 @@ export default function NotificationBell() {
       if (inFlight || document.hidden) return;
       inFlight = true;
       try {
-        const expenses = await loadSpendExpenses(user);
+        // The bell shows the newest 10 alerts, so it only needs the newest page.
+        const expenses = await loadSpendExpenses(user, { recentOnly: true });
         if (!active) return;
         setFeed(deriveNotifications(expenses, user));
         setError(false);

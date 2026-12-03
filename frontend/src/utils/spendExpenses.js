@@ -60,12 +60,23 @@ async function liveExpenses() {
   }
 }
 
-export async function loadSpendExpenses(user) {
+export async function loadSpendExpenses(user, { recentOnly = false } = {}) {
   const company = canUseFinance(user);
   const own = user.role === "employee";
-  const raw = !company
-      ? await financeApi.expenses()
-      : await api.allExpenses({ view: own ? "own" : "department" });
+  let raw;
+  if (!company) raw = await financeApi.expenses();
+  else if (recentOnly)
+    // Newest page only (the API sorts newest first): enough for alerts, and it avoids
+    // walking every page of the company's expenses (~1,100 requests on the full seed).
+    raw =
+      (
+        await api.listExpenses({
+          view: own ? "own" : "department",
+          page: 1,
+          size: API_PAGE_SIZE,
+        })
+      ).items || [];
+  else raw = await api.allExpenses({ view: own ? "own" : "department" });
 
   return raw
     .map(toSpendExpense)
