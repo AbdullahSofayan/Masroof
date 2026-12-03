@@ -4,11 +4,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.db.session import Base, SessionLocal, engine
 from app.routes import auth, expenses, finance, users
-from app.services.seed import seed_categories
+from app.services.seed import seed_categories, seed_demo_data
 
 Base.metadata.create_all(bind=engine)
 with SessionLocal() as db:
     seed_categories(db)
+    seed_demo_data(db)
 
 if settings.agent_enabled:
     from app.agent.router import router as agent_router
