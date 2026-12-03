@@ -10,14 +10,13 @@ import AnimatedContent from "../../components/reactbits/AnimatedContent";
 import SummaryCards from "../../components/SummaryCards";
 import { ErrorBox, PageHeading, Spinner } from "../../components/UI";
 import { financeApi } from "../../services/financeApi";
-import { STATUS } from "../../utils/constants";
 import { formatMoney, today } from "../../utils/formatters";
 import { useAsync } from "../../utils/useAsync";
 
 async function loadOverview() {
   const [year, month] = today().split("-").map(Number);
-  const [dashboard, summary, budgets, departments] = await Promise.all([
-    financeApi.dashboard(),
+  const [totals, summary, budgets, departments] = await Promise.all([
+    financeApi.summary({ year, month }),
     financeApi.anomalySummary({ year, month }),
     financeApi.budgets({ year, month }),
     financeApi.departments(),
@@ -28,47 +27,34 @@ async function loadOverview() {
       usage: await financeApi.budgetUsage(budget),
     })),
   );
-  return { dashboard, summary, usage, departments };
+  return { totals, summary, usage, departments };
 }
 
 export default function FinanceDashboard() {
   const { data, loading, error, reload } = useAsync(loadOverview, []);
   if (loading && !data) return <Spinner />;
   if (error) return <ErrorBox message={error} retry={reload} />;
-  const { dashboard, summary, usage, departments } = data;
+  const { totals, summary, usage, departments } = data;
   const name = (id) =>
     departments.find((entry) => entry.id === id)?.name || `Department ${id}`;
-  const period = today().slice(0, 7);
-  const categories = new Map();
-  dashboard.expenses
-    .filter(
-      (expense) =>
-        expense.status === STATUS.APPROVED &&
-        expense.expense_date.startsWith(period),
-    )
-    .forEach((expense) => {
-      categories.set(
-        expense.category.name,
-        (categories.get(expense.category.name) || 0) + Number(expense.amount),
-      );
-    });
-  const categoryRows = [...categories.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .map(([label, amount]) => ({ key: label, label, amount }));
-  const departmentRows = dashboard.by_department.map((entry, index) => ({
-    key: entry.department_id,
-    label: entry.department_name,
-    amount: Number(entry.total),
-    highlight: index === 0,
-  }));
-  const employeeRows = dashboard.top_employees.map((entry) => ({
-    key: entry.user_id,
-    label: entry.full_name,
-    amount: Number(entry.total),
-  }));
-  const pendingCount = dashboard.expenses.filter(
-    (expense) => expense.status === STATUS.PENDING,
-  ).length;
+  const rows = (entries, key, label) =>
+    entries.map((entry) => ({
+      key: entry[key],
+      label: entry[label],
+      amount: Number(entry.total),
+    }));
+  const categoryRows = rows(totals.by_category, "category_id", "category_name");
+  const departmentRows = rows(
+    totals.by_department,
+    "department_id",
+    "department_name",
+  ).map((row, index) => ({ ...row, highlight: index === 0 }));
+  const employeeRows = rows(totals.top_employees, "user_id", "full_name");
+  const sixMonthTotal = totals.monthly.reduce(
+    (total, entry) => total + Number(entry.total),
+    0,
+  );
+  const pending = totals.all_time.pending;
   return (
     <div className="dashboard-bento">
       <PageHeading
@@ -88,7 +74,13 @@ export default function FinanceDashboard() {
           distance={12}
           duration={0.4}
         >
-          <SummaryCards expenses={dashboard.expenses} title="Company spend" />
+          <SummaryCards
+            title="Company spend"
+            totals={{
+              "This month": totals.this_month,
+              "All time": totals.all_time,
+            }}
+          />
         </AnimatedContent>
         <AnimatedContent
           className="min-w-0 lg:col-span-5"
@@ -125,22 +117,23 @@ export default function FinanceDashboard() {
                 </p>
               </div>
               <p className="text-lg font-semibold tracking-tight tabular-nums text-zinc-900">
-                {formatMoney(dashboard.approved_total)}
+                {formatMoney(sixMonthTotal)}
               </p>
             </div>
-            <MonthlySpendChart monthly={dashboard.monthly} />
+            <MonthlySpendChart monthly={totals.monthly} />
             <div className="dashboard-budget mt-5 border-t border-zinc-100 pt-4">
               <BudgetProgressBar
-                spent={dashboard.spent_this_month}
-                budget={Number(dashboard.total_budget) || null}
+                spent={totals.spent_this_month}
+                budget={Number(totals.total_budget) || null}
                 label="Company budget · this month"
               />
             </div>
             <p className="caption mt-4">
-              <span className="tabular-nums">{pendingCount}</span> requests (
               <span className="tabular-nums">
-                {formatMoney(dashboard.pending_total)}
-              </span>
+                {Number(pending.count).toLocaleString("en-US")}
+              </span>{" "}
+              requests (
+              <span className="tabular-nums">{formatMoney(pending.total)}</span>
               ) are waiting for their department manager.
             </p>
           </section>

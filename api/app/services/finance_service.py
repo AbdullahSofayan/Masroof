@@ -67,3 +67,19 @@ def weekly_totals(expenses: list[tuple[date, Decimal]], weeks: list[date]) -> li
         if start in totals:
             totals[start] += Decimal(amount)
     return [totals[start] for start in weeks]
+
+# ---------- Finance overview (the summary route) ----------
+def last_months(year: int, month: int, count: int = 6) -> list[tuple[int, int]]:
+    """The `count` months ending at year/month, oldest first, as (year, month) pairs."""
+    months = []
+    for back in range(count - 1, -1, -1):
+        index = year * 12 + (month - 1) - back
+        months.append((index // 12, index % 12 + 1))
+    return months
+
+
+def month_range(year: int, month: int) -> tuple[date, date]:
+    """First day of this month and first day of the next month (end is not included)."""
+    start = date(year, month, 1)
+    end = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
+    return start, end

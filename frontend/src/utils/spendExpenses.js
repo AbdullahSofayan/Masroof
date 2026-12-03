@@ -1,4 +1,4 @@
-import { api, request, USE_MOCK } from "../services/api";
+import { api, request } from "../services/api";
 import { financeApi } from "../services/financeApi";
 import {
   API_PAGE_SIZE,
@@ -27,7 +27,7 @@ export function isOwnExpense(expense, user) {
   if (expense.requesterEmail && user.email)
     return sameText(expense.requesterEmail, user.email);
   return (
-    USE_MOCK && sameText(expense.employeeName, user.full_name || user.name)
+    false && sameText(expense.employeeName, user.full_name || user.name)
   );
 }
 
@@ -36,7 +36,7 @@ export function isDepartmentExpense(expense, user) {
   if (expense.departmentId != null && departmentId != null)
     return sameId(expense.departmentId, departmentId);
   return (
-    USE_MOCK && sameText(expense.departmentName, recordName(user.department))
+    false && sameText(expense.departmentName, recordName(user.department))
   );
 }
 
@@ -60,14 +60,23 @@ async function liveExpenses() {
   }
 }
 
-export async function loadSpendExpenses(user) {
+export async function loadSpendExpenses(user, { recentOnly = false } = {}) {
   const company = canUseFinance(user);
   const own = user.role === "employee";
-  const raw = !USE_MOCK
-    ? await liveExpenses()
-    : company
-      ? await financeApi.expenses()
-      : await api.allExpenses({ view: own ? "own" : "department" });
+  let raw;
+  if (!company) raw = await financeApi.expenses();
+  else if (recentOnly)
+    // Newest page only (the API sorts newest first): enough for alerts, and it avoids
+    // walking every page of the company's expenses (~1,100 requests on the full seed).
+    raw =
+      (
+        await api.listExpenses({
+          view: own ? "own" : "department",
+          page: 1,
+          size: API_PAGE_SIZE,
+        })
+      ).items || [];
+  else raw = await api.allExpenses({ view: own ? "own" : "department" });
 
   return raw
     .map(toSpendExpense)
