@@ -103,6 +103,19 @@ describe("expense normalization", () => {
 });
 
 describe("dashboard, anomalies, budgets, limits, and forecast", () => {
+  it("fetches the company overview totals from /dashboard/finance/summary", async () => {
+    const totals = { year: YEAR, month: MONTH, by_department: [], monthly: [] };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(mockResponse(totals));
+    const result = await financeApi.summary({ year: YEAR, month: MONTH });
+    expect(result).toEqual(totals);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toContain(
+      `/dashboard/finance/summary?year=${YEAR}&month=${MONTH}`,
+    );
+  });
+
   it("fetches anomaly summary from /dashboard/finance/anomalies", async () => {
     const summary = {
       counts: { high: 1, medium: 1, low: 2, not_scored: 0 },

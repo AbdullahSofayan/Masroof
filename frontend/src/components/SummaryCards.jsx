@@ -11,14 +11,30 @@ const calendarDay = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
 });
 
-export default function SummaryCards({ expenses = [], title = "Total spend" }) {
-  const [timeframe, setTimeframe] = useState("All time");
+/**
+ * Spend hero card. Pass `expenses` to add them up here (Daily / Weekly / All time),
+ * or `totals` when the server already did the sums: { "<timeframe label>": {
+ * approved: { count, total }, pending: {...}, rejected: {...} } }. Each key becomes a button.
+ */
+const countFormat = new Intl.NumberFormat("en-US");
+
+export default function SummaryCards({
+  expenses = [],
+  title = "Total spend",
+  totals = null,
+}) {
+  const timeframes = totals
+    ? Object.keys(totals)
+    : ["Daily", "Weekly", "All time"];
+  const [timeframe, setTimeframe] = useState(
+    timeframes.includes("All time") ? "All time" : timeframes[0],
+  );
   const currentDay = today();
   const weekStart = new Date(`${currentDay}T00:00:00Z`);
   weekStart.setUTCDate(weekStart.getUTCDate() - 6);
   const firstDay = weekStart.toISOString().slice(0, 10);
   const visibleExpenses =
-    timeframe === "All time"
+    totals || timeframe === "All time"
       ? expenses
       : expenses.filter((expense) => {
           const value = expense.date || expense.created_at;
@@ -32,15 +48,27 @@ export default function SummaryCards({ expenses = [], title = "Total spend" }) {
         });
   const sum = (items) =>
     items.reduce((total, expense) => total + (Number(expense.amount) || 0), 0);
-  const byStatus = (status) =>
-    visibleExpenses.filter(
+  const byStatus = (status) => {
+    if (totals) {
+      const entry = totals[timeframe]?.[status];
+      return {
+        count: Number(entry?.count) || 0,
+        amount: Number(entry?.total) || 0,
+      };
+    }
+    const items = visibleExpenses.filter(
       (expense) => String(expense.status ?? "").toLowerCase() === status,
     );
+    return { count: items.length, amount: sum(items) };
+  };
   const approved = byStatus(STATUS.APPROVED);
   const pending = byStatus(STATUS.PENDING);
   const rejected = byStatus(STATUS.REJECTED);
-  const approvedTotal = sum(approved);
-  const pendingTotal = sum(pending);
+  const requestCount = totals
+    ? approved.count + pending.count + rejected.count
+    : visibleExpenses.length;
+  const approvedTotal = approved.amount;
+  const pendingTotal = pending.amount;
   // Headline spend reflects actual spend: approved requests only.
   const total = approvedTotal;
   // Allocation bar compares approved vs pending (rejected excluded).
@@ -50,14 +78,12 @@ export default function SummaryCards({ expenses = [], title = "Total spend" }) {
     { label: "Pending", amount: pendingTotal, className: "bg-[#9FB699]" },
   ];
   const metrics = [
-    { label: "Approved", amount: approvedTotal, count: approved.length },
-    { label: "Pending", amount: pendingTotal, count: pending.length },
-    { label: "Rejected", amount: sum(rejected), count: rejected.length },
+    { label: "Approved", amount: approvedTotal, count: approved.count },
+    { label: "Pending", amount: pendingTotal, count: pending.count },
+    { label: "Rejected", amount: rejected.amount, count: rejected.count },
     {
       label: "Approval rate",
-      amount: visibleExpenses.length
-        ? (approved.length / visibleExpenses.length) * 100
-        : 0,
+      amount: requestCount ? (approved.count / requestCount) * 100 : 0,
       percent: true,
     },
   ];
@@ -80,7 +106,7 @@ export default function SummaryCards({ expenses = [], title = "Total spend" }) {
             role="group"
             aria-label="Spend timeframe"
           >
-            {["Daily", "Weekly", "All time"].map((value) => (
+            {timeframes.map((value) => (
               <button
                 key={value}
                 type="button"
@@ -104,13 +130,17 @@ export default function SummaryCards({ expenses = [], title = "Total spend" }) {
           />
         </p>
         <p className="hero-request-count mt-3 text-xs leading-relaxed text-white/80">
-          <span className="tabular-nums">{visibleExpenses.length}</span>{" "}
-          {visibleExpenses.length === 1 ? "request" : "requests"} ·{" "}
+          <span className="tabular-nums">
+            {countFormat.format(requestCount)}
+          </span>{" "}
+          {requestCount === 1 ? "request" : "requests"} ·{" "}
           {timeframe === "All time"
             ? "Your complete expense picture"
             : timeframe === "Daily"
               ? "Today"
-              : "Last 7 days"}
+              : timeframe === "Weekly"
+                ? "Last 7 days"
+                : timeframe}
         </p>
         <div className="mt-7">
           <div
@@ -178,7 +208,9 @@ export default function SummaryCards({ expenses = [], title = "Total spend" }) {
                   "of all requests"
                 ) : (
                   <>
-                    <span className="tabular-nums">{metric.count}</span>{" "}
+                    <span className="tabular-nums">
+                      {countFormat.format(metric.count)}
+                    </span>{" "}
                     {metric.count === 1 ? "request" : "requests"}
                   </>
                 )}
