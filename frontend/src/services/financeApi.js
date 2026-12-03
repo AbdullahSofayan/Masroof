@@ -5,9 +5,6 @@ import { ApiError, request } from "./api";
 export const RISK_LEVELS = ["high", "medium", "low"];
 
 const money = (value) => Math.round((Number(value) || 0) * 100) / 100;
-const sum = (items) =>
-  money(items.reduce((total, entry) => total + (Number(entry.amount) || 0), 0));
-const monthKey = (year, month) => `${year}-${String(month).padStart(2, "0")}`;
 const currentPeriod = () => {
   const [year, month] = today().split("-").map(Number);
   return { year, month };
@@ -138,70 +135,11 @@ export const financeApi = {
       );
   },
 
-  async dashboard() {
-    const [expenses, budgets] = await Promise.all([
-      financeApi.expenses(),
-      financeApi.budgets(currentPeriod()),
-    ]);
-    const approved = expenses.filter(
-      (entry) => entry.status === STATUS.APPROVED,
-    );
-    const { year, month } = currentPeriod();
-    const totalBudget = sum(budgets);
-    const spentThisMonth = sum(
-      approved.filter((entry) =>
-        entry.expense_date.startsWith(monthKey(year, month)),
-      ),
-    );
-    const months = new Map();
-    const people = new Map();
-    const departments = new Map();
-
-    approved.forEach((entry) => {
-      const key = entry.expense_date.slice(0, 7);
-      months.set(key, money((months.get(key) || 0) + Number(entry.amount)));
-
-      const personId = entry.requester?.id ?? entry.requester_id;
-      const person = people.get(personId) || {
-        user_id: personId,
-        full_name: entry.requester?.full_name || "—",
-        total: 0,
-      };
-      person.total = money(person.total + Number(entry.amount));
-      people.set(personId, person);
-
-      const deptId = entry.department?.id ?? entry.department_id;
-      const department = departments.get(deptId) || {
-        department_id: deptId,
-        department_name: entry.department?.name || "Unassigned",
-        total: 0,
-      };
-      department.total = money(department.total + Number(entry.amount));
-      departments.set(deptId, department);
-    });
-
-    return {
-      expenses,
-      approved_total: sum(approved).toFixed(2),
-      pending_total: sum(
-        expenses.filter((entry) => entry.status === STATUS.PENDING),
-      ).toFixed(2),
-      total_budget: totalBudget.toFixed(2),
-      spent_this_month: spentThisMonth.toFixed(2),
-      by_department: [...departments.values()].sort(
-        (a, b) => b.total - a.total,
-      ),
-      monthly: [...months.entries()]
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, total]) => ({
-          year: Number(key.slice(0, 4)),
-          month: Number(key.slice(5)),
-          total: total.toFixed(2),
-        })),
-      top_employees: [...people.values()]
-        .sort((a, b) => b.total - a.total)
-        .slice(0, 5),
-    };
+  // Company totals for the Overview, summed by the server over every expense
+  // (the expense list itself is paged, so adding it up here would miss most of it).
+  async summary({ year, month } = currentPeriod()) {
+    const query = new URLSearchParams({ year: String(year), month: String(month) });
+    return request(`/dashboard/finance/summary?${query}`);
   },
 
   async anomalySummary({ year, month } = currentPeriod()) {
