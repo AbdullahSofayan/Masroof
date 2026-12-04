@@ -1,6 +1,12 @@
-# Testing an expense from submission to review
+# Masroof
 
-This guide is for teammates who want to check the Masroof expense workflow locally. Use a checkout with the shared backend, Finance routes, expense changes, and the anomaly detection service with its model files.
+Masroof is a corporate expense management capstone developed by Inventors (Group 5) for Samsung Innovation Campus. Employees submit expenses and receipts, managers review department requests, and finance teams monitor approved spending, manage budgets and category limits, and view four-week forecasts.
+
+The app uses React, FastAPI, and MySQL. EasyOCR suggests receipt details, Isolation Forest flags unusual requests for review, and Linear Regression forecasts weekly departmental spending.
+
+## Quick start on Windows
+
+Install Docker Desktop, Python 3.12, Node.js 22.12 or later, and npm. Start Docker Desktop, then follow the API and anomaly service steps below. Run each service in a separate PowerShell window and keep it running. For a full demo, place the seed files before starting the API.
 
 ## Get the API running
 
@@ -11,43 +17,54 @@ cd .\api
 docker compose up -d --wait
 docker compose ps
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt -r ..\ml\requirements.txt
 ```
 
-Reuse the virtual environment if you already have one. In the same terminal, set the database password and host port to match your Compose setup, then start FastAPI:
+Reuse the virtual environment if you already have one. The following URL matches the development settings in [api/docker-compose.yaml](api/docker-compose.yaml). If port 3306 is occupied, publish MySQL on an available port and use that port in the URL. In the same terminal, start FastAPI:
 
 ```powershell
-$env:DATABASE_URL = 'mysql+pymysql://masroof:<password>@127.0.0.1:<host-port>/masroof?charset=utf8mb4'
+$env:DATABASE_URL = 'mysql+pymysql://masroof:my_secure_password@127.0.0.1:3306/masroof?charset=utf8mb4'
 $env:AI_SERVICE_URL = 'http://127.0.0.1:8001'
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
 ```
 
 Keep the terminal open and check that [the backend is running](http://localhost:8000/health). You can explore the expense endpoints in [Swagger](http://localhost:8000/docs).
 
+If `/health` returns 500 and the API log shows `TypeError: get_logger()` from FastAPI's OpenTelemetry code, stop the API, run `.\.venv\Scripts\python.exe -m pip install fastapi==0.115.12` from `api/`, then restart it.
+
 ## Start scoring in a second terminal
 
-From the repository root, change to the folder containing the anomaly detection service's `src/service.py`. Use the matching Python path for your checkout:
+From the repository root, open another PowerShell window and run:
 
 ```powershell
-# If the service is under ml/
 cd .\ml
-$python = Resolve-Path ..\api\.venv\Scripts\python.exe
-```
-
-```powershell
-# If the service is under api/ml/
-cd .\api\ml
-$python = Resolve-Path ..\.venv\Scripts\python.exe
-```
-
-Then run:
-
-```powershell
-& $python -m pip install -r requirements.txt
-& $python -m uvicorn src.service:app --port 8001
+..\api\.venv\Scripts\python.exe -m uvicorn src.service:app --port 8001
 ```
 
 Check [the model version](http://localhost:8001/health) before sending a request.
+
+## Start the frontend
+
+From the repository root in a third PowerShell window:
+
+```powershell
+cd .\frontend
+npm ci
+$env:VITE_API_URL = '/api'
+npm run dev
+```
+
+Open the URL Vite prints, usually [http://127.0.0.1:5173](http://127.0.0.1:5173). Vite forwards requests under `/api` to FastAPI on port 8000. See the [frontend README](frontend/README.md) for build and test commands.
+
+## Demo data and accounts
+
+Extract the team's demo CSVs directly into `api/seed_data/`: `categories.csv`, `departments.csv`, `users.csv`, `expense_limits.csv`, `budget.csv`, and `expenses.csv`. The API loads them on startup. The CSVs are distributed separately. Without them, the API seeds the six expense categories.
+
+Use `users.csv` to select an employee, a manager from the same department, and a finance user. The default password for seeded accounts is `Masroof123!` for local demos.
+
+## Receipt scanning
+
+For receipt scanning, install `ml/requirements-ocr.txt` in the API environment and follow the [OCR setup guide](api/README.ocr.md). It also explains the merchant-name migration for existing databases.
 
 ## Walk through one request
 
